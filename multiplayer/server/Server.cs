@@ -9,6 +9,7 @@ using Microsoft.Extensions.Hosting;
 using Mmorpg.Network;
 using Server;
 using Server.Admin;
+using Server.Auth;
 using Server.Security;
 using Server.World;
 using Server.World.Game;
@@ -52,6 +53,11 @@ var npcsConfig = await Config.LoadNpcsConfig();
 var npcsById = Config.BuildNpcCatalog(npcsConfig);
 var mapsDirectory = Path.Combine(Directory.GetCurrentDirectory(), "Config", "maps");
 var charsDirectory = ResolveDirectory(settings.ResolveCharactersDirectory());
+// Phase 1-1: the account store now exists and its schema is applied on every boot. The WebSocket handshake still uses
+// the client-supplied id (Phase 1-3 moves it onto these accounts), so nothing here changes how a player connects.
+var authServices = await AuthBootstrap.StartAsync(settings);
+Console.WriteLine(
+    $"[Server] Account store ready: '{authServices.DatabasePath}' (schema v{authServices.SchemaVersion}).");
 var bindHost = settings.ResolveBindHost();
 if (!settings.BindsToLoopbackOnly) {
     Console.WriteLine(
