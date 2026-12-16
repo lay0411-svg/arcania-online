@@ -143,6 +143,20 @@ public static class PlayerIdentity {
         return stored.Length > 0 ? stored : NormalizeCharacterName(clientName);
     }
 
+    /// <summary>
+    /// Storage and lookup key for a character name: the canonical name folded to Unicode compatibility form (KC) and
+    /// invariant lower case.
+    /// </summary>
+    /// <remarks>
+    /// One name, one character. The fold is what stops a second character from being registered as <c>"ＡＢＣ"</c> while
+    /// <c>"ABC"</c> exists — the two render identically in a player list, so a person cannot tell them apart. Empty when
+    /// <paramref name="raw"/> is not a usable name.
+    /// </remarks>
+    public static string NormalizeCharacterNameKey(string? raw) {
+        var normalized = NormalizeCharacterName(raw);
+        return normalized.Length == 0 ? string.Empty : normalized.Normalize(NormalizationForm.FormKC).ToLowerInvariant();
+    }
+
     /// <summary>True when two display names refer to the same character (canonical form, ordinal ignore case).</summary>
     public static bool CharacterNamesEqual(string? left, string? right) {
         var normalizedLeft = NormalizeCharacterName(left);
