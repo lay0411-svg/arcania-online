@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Threading.Channels;
 using Mmorpg.Network;
 using Server;
+using Server.Admin;
 using Server.Helpers;
 using Server.Utils;
 
@@ -182,6 +183,12 @@ public sealed class GameWorld : IWorkerWorld {
     /// <summary>Current weather mode for snapshots and <see cref="WeatherChanged"/> broadcasts.</summary>
     public WeatherMode CurrentWeather => currentWeather;
 
+    /// <summary>Registered world id (matches config and client routing).</summary>
+    public string Id => id;
+
+    /// <summary>Map asset name this world was loaded from (for example <c>aresden</c>).</summary>
+    public string MapName => map;
+
     public GameWorld(
         string id,
         string map,
@@ -310,6 +317,12 @@ public sealed class GameWorld : IWorkerWorld {
         return monstersByMonsterId.TryGetValue(monsterId, out monster!);
     }
 
+    /// <summary>Snapshot over the monsters currently alive on this map; exposed for diagnostics and tests.</summary>
+    public IEnumerable<GameWorldMonster> EnumerateMonsters() => monstersByMonsterId.Values.ToArray();
+
+    /// <summary>Snapshot over the NPCs currently placed on this map; exposed for diagnostics and tests.</summary>
+    public IEnumerable<GameWorldNPC> EnumerateNpcs() => npcsByNpcId.Values.ToArray();
+
     /// <summary>Removes a corpse after decay (tile was freed when the monster died): drops spatial index, notifies viewers with <see cref="MonstersLeftRange"/>; dwell spawns schedule a respawn after <see cref="MonsterDefaultsConfig.RespawnTime"/> defaults or catalog <c>respawnTime</c>.</summary>
     public void RemoveMonster(GameWorldMonster monster) {
         ArgumentNullException.ThrowIfNull(monster);
@@ -375,6 +388,10 @@ public sealed class GameWorld : IWorkerWorld {
     }
 
     public int ConnectedPlayerCount => playersBySessionId.Count;
+    /// <summary>Live (not yet removed) monster entities on this map; exposed for diagnostics and tests.</summary>
+    public int ConnectedMonsterCount => monstersByMonsterId.Count;
+    /// <summary>Live NPC entities on this map; exposed for diagnostics and tests.</summary>
+    public int ConnectedNpcCount => npcsByNpcId.Count;
     public int WorkerThreadId => worker?.ManagedThreadId ?? throw new InvalidOperationException($"Game world '{id}' is not yet attached to a worker.");
     public bool RequiresPeriodicUpdate => true;
 
@@ -483,7 +500,8 @@ public sealed class GameWorld : IWorkerWorld {
             connectedMessage.RequestWorldChange,
             connectedMessage.InterruptLogoutDueToCombat,
             connectedMessage.PersistedState?.X,
-            connectedMessage.PersistedState?.Y);
+            connectedMessage.PersistedState?.Y,
+            connectedMessage.IsGm);
         player.SetCharacterName(connectedMessage.CharacterName);
         if (connectedMessage.PersistedState is not null) {
             player.ApplyPersistedState(connectedMessage.PersistedState);
@@ -602,7 +620,8 @@ public sealed class GameWorld : IWorkerWorld {
             transferPlayerInMessage.RequestWorldChange,
             transferPlayerInMessage.InterruptLogoutDueToCombat,
             transferPlayerInMessage.SpawnX,
-            transferPlayerInMessage.SpawnY);
+            transferPlayerInMessage.SpawnY,
+            transferPlayerInMessage.IsGm);
         player.ApplyPersistedState(transferPlayerInMessage.Player.State);
         Console.WriteLine($"[GameWorld:{id}] Player transferred in. Players on world: {playersBySessionId.Count}");
         Spawn.CompletePlayerJoin(gameWorldRef, player, includeSpellsInInitialState: false);
@@ -619,9 +638,26 @@ public sealed class GameWorld : IWorkerWorld {
     }
 
     /// <summary>Routes deserialized client payloads to movement, combat, ping, world change, or admin occupancy requests.</summary>
+    /// <remarks>
+    /// Admin-only payloads are rejected here, before any handler runs, whenever <see cref="GameWorldPlayer.IsGm"/> is
+    /// false: a modified client can send any packet, so the server's own authority (not the client's UI state) decides.
+    /// Normal gameplay payloads are untouched and behave identically for GM and non-GM players.
+    /// </remarks>
     private void HandleClientPacket(ClientPacketMessage message) {
         if (!playersBySessionId.TryGetValue(message.SessionId, out var playerConnection)) {
             Console.WriteLine($"[GameWorld:{id}] Received packet for unknown session '{message.SessionId}'.");
+            return;
+        }
+
+        if (GmAccess.RequiresAdmin(message.Message.PayloadCase) && !playerConnection.IsGm) {
+            Console.WriteLine(
+                $"[GameWorld:{id}] Rejected admin packet {message.Message.PayloadCase} from non-GM player {playerConnection.PlayerId}.");
+            if (playerConnection.TryMarkAdminRejectionNotified()) {
+                NetworkManager.SendToPlayer(
+                    playerConnection,
+                    NetworkManager.CreateSendMessage("That action is restricted to GM characters."));
+            }
+
             return;
         }
 
@@ -1183,7 +1219,8 @@ public sealed class GameWorld : IWorkerWorld {
         Action<WorldTransferDestination> requestWorldChange,
         Action interruptLogoutDueToCombat,
         int? preferredSpawnX = null,
-        int? preferredSpawnY = null) {
+        int? preferredSpawnY = null,
+        bool isGm = false) {
         var spawnLocation = preferredSpawnX.HasValue && preferredSpawnY.HasValue
             ? Spawn.GetSpawnLocation(gameWorldRef, preferredSpawnX.Value, preferredSpawnY.Value)
             : Spawn.GetSpawnLocation(gameWorldRef);
@@ -1196,7 +1233,8 @@ public sealed class GameWorld : IWorkerWorld {
             itemsById,
             settings.MovementSpeedViolationsChecker,
             settings.Ping.VarianceSampleSize,
-            settings.Timings.AntiHackTimingLagFactor);
+            settings.Timings.AntiHackTimingLagFactor,
+            isGm);
         player.SetInitialState(spawnLocation.X, spawnLocation.Y);
         occupancyTracker.SetOccupied(spawnLocation.X, spawnLocation.Y);
         playersBySessionId[sessionId] = player;

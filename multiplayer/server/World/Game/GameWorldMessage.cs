@@ -64,6 +64,7 @@ public sealed record TransferredPlayerState(Guid SessionId, PlayerPersistenceSta
 public sealed record WorldTransferDestination(string WorldId, int? SpawnX, int? SpawnY);
 
 /// <summary>First-time join: session id plus outbound hooks installed on the WebSocket connection.</summary>
+/// <remarks><see cref="IsGm"/> carries admin authority resolved from <c>Settings.json</c> <c>admin.gmNetworkIds</c> at authentic time.</remarks>
 public sealed record PlayerConnectedMessage(
     Guid SessionId,
     Action<ServerMessage> SendMessage,
@@ -72,7 +73,9 @@ public sealed record PlayerConnectedMessage(
     PlayerPersistenceState? PersistedState,
     string CharacterName,
     /// <summary>Clears pending logout and notifies client when combat damage cancels a timed logout.</summary>
-    Action InterruptLogoutDueToCombat) : GameWorldMessage;
+    Action InterruptLogoutDueToCombat,
+    /// <summary>True when the authenticated session holds GM authority; defaults to least privilege.</summary>
+    bool IsGm = false) : GameWorldMessage;
 
 /// <summary>Existing in-world player attached a new socket after disconnect grace.</summary>
 public sealed record PlayerReconnectedMessage(
@@ -103,6 +106,7 @@ public sealed record TransferPlayerOutMessage(
     TaskCompletionSource<TransferredPlayerState?> Completion) : GameWorldMessage;
 
 /// <summary>Ask target world to spawn the player using preserved state and the same send/disconnect hooks.</summary>
+/// <remarks><see cref="IsGm"/> keeps GM authority across a portal/world transfer.</remarks>
 public sealed record TransferPlayerInMessage(
     TransferredPlayerState Player,
     int? SpawnX,
@@ -110,4 +114,6 @@ public sealed record TransferPlayerInMessage(
     Action<ServerMessage> SendMessage,
     Action<string?> RequestDisconnect,
     Action<WorldTransferDestination> RequestWorldChange,
-    Action InterruptLogoutDueToCombat) : GameWorldMessage;
+    Action InterruptLogoutDueToCombat,
+    /// <summary>True when the authenticated session holds GM authority; defaults to least privilege.</summary>
+    bool IsGm = false) : GameWorldMessage;

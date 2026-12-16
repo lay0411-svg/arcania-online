@@ -90,7 +90,8 @@ public class GameWorldPlayer : GameWorldActionableEntity {
     private int underwearColorIndex;
     /// <summary>Client-supplied character display name from authenticate; persisted in <see cref="PlayerPersistenceState"/>.</summary>
     private string characterName = "";
-
+    /// <summary>Set once when the server refuses an admin-only packet from this non-GM player, so the notice is not repeated per packet.</summary>
+    private bool adminRejectionNotified;
     public Guid SessionId { get; }
     public long PlayerId { get; }
 
@@ -178,6 +179,14 @@ public class GameWorldPlayer : GameWorldActionableEntity {
     /// <summary>Client-supplied character display name from authenticate; persisted with player saves.</summary>
     public string CharacterName => characterName;
 
+    /// <summary>
+    /// True only when this session authenticated with a network id listed in <c>Settings.json</c>
+    /// <c>admin.gmNetworkIds</c>. Fixed for the lifetime of the in-world entity (set from the authenticate/session
+    /// handoff) and never settable from a client packet: <see cref="Server.Admin.GmAccess.RequiresAdmin"/> reads it
+    /// before any admin-only handler runs.
+    /// </summary>
+    public bool IsGm { get; }
+
     public GameWorldPlayer(
         Guid sessionId,
         Action<ServerMessage> sendMessage,
@@ -187,7 +196,8 @@ public class GameWorldPlayer : GameWorldActionableEntity {
         IReadOnlyDictionary<int, ItemConfig> itemsById,
         Server.MovementSpeedViolationCheckConfig violationCheckConfig,
         int pingVarianceSampleSize,
-        double antiHackTimingLagFactor) {
+        double antiHackTimingLagFactor,
+        bool isGm = false) {
         ArgumentNullException.ThrowIfNull(sendMessage);
         ArgumentNullException.ThrowIfNull(requestDisconnect);
         ArgumentNullException.ThrowIfNull(requestWorldChange);
@@ -196,6 +206,7 @@ public class GameWorldPlayer : GameWorldActionableEntity {
         ArgumentNullException.ThrowIfNull(violationCheckConfig);
         SessionId = sessionId;
         PlayerId = BitConverter.ToInt64(sessionId.ToByteArray(), 0);
+        IsGm = isGm;
         this.interruptLogoutDueToCombat = interruptLogoutDueToCombat;
         this.requestWorldChange = requestWorldChange;
         this.movementSpeedViolationCheckConfig = violationCheckConfig;
@@ -332,6 +343,16 @@ public class GameWorldPlayer : GameWorldActionableEntity {
 
     public void ClearRequestedSpell() {
         requestedSpellId = null;
+    }
+
+    /// <summary>Returns true only the first time it is called for this connection; used to send the admin-rejection notice once.</summary>
+    public bool TryMarkAdminRejectionNotified() {
+        if (adminRejectionNotified) {
+            return false;
+        }
+
+        adminRejectionNotified = true;
+        return true;
     }
 
     /// <summary>Clears pending spell selection and cast-start timing when the player takes combat damage that is not <see cref="Server.AttackType.NoInterrupt"/>.</summary>
