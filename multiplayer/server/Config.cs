@@ -669,7 +669,27 @@ public static class Config {
             throw new ArgumentOutOfRangeException(nameof(tm.AntiHackTimingLagFactor), "Anti-hack timing lag factor must be between zero and one inclusive.");
         }
         ValidateAdminConfig(settings.Admin);
+        ValidateAuthConfig(settings.Auth);
         return settings;
+    }
+
+    /// <summary>Verifies the optional <c>auth</c> section holds a usable database path and password floor.</summary>
+    private static void ValidateAuthConfig(AuthConfig? auth) {
+        if (auth is null) {
+            return;
+        }
+
+        var databasePath = auth.ResolveDatabasePath();
+        if (databasePath.Length == 0 || databasePath.IndexOfAny(Path.GetInvalidPathChars()) >= 0) {
+            throw new InvalidOperationException($"auth.databasePath '{auth.DatabasePath}' is not a usable file path.");
+        }
+
+        if (auth.PasswordMinLength < Server.Auth.AccountRules.MinPasswordLength ||
+            auth.PasswordMinLength > Server.Auth.AccountRules.MaxPasswordLength) {
+            throw new InvalidOperationException(
+                $"auth.passwordMinLength ({auth.PasswordMinLength}) must be between " +
+                $"{Server.Auth.AccountRules.MinPasswordLength} and {Server.Auth.AccountRules.MaxPasswordLength}.");
+        }
     }
 
     /// <summary>Verifies <c>admin.gmNetworkIds</c> holds only non-empty, unique network ids.</summary>
@@ -831,6 +851,27 @@ public record AdminConfig(
     /// <summary>Stable client identity strings (case-insensitive) allowed to use admin-only packets.</summary>
     string[]? GmNetworkIds = null);
 
+/// <summary>
+/// Account store settings; JSON <c>auth</c> in <c>Settings.json</c>.
+/// </summary>
+/// <remarks>
+/// The database path defaults to <c>Data/arcania.dev.db</c> — inside the server directory, and covered by
+/// <c>.gitignore</c> exactly like <c>Chars.dev</c>, so development accounts (and any real ones) never land in a commit.
+/// A blank path falls back to that default rather than to an empty file name.
+/// </remarks>
+public record AuthConfig(
+    /// <summary>SQLite database file for accounts; relative paths resolve against the server working directory.</summary>
+    string DatabasePath = AuthConfig.DefaultDatabasePath,
+    /// <summary>Minimum password length enforced on registration; clamped to <see cref="Server.Auth.AccountRules.MinPasswordLength"/>..<see cref="Server.Auth.AccountRules.MaxPasswordLength"/>.</summary>
+    int PasswordMinLength = Server.Auth.AccountRules.MinPasswordLength) {
+    /// <summary>Default account database, kept beside <c>Chars.dev</c> and ignored by git.</summary>
+    public const string DefaultDatabasePath = "Data/arcania.dev.db";
+
+    /// <summary>Database path to open, falling back to <see cref="DefaultDatabasePath"/> when the setting is blank.</summary>
+    public string ResolveDatabasePath() =>
+        string.IsNullOrWhiteSpace(DatabasePath) ? DefaultDatabasePath : DatabasePath.Trim();
+}
+
 /// <summary>Thresholds for detecting impossibly fast movement and applying server-side paralysis.</summary>
 public record MovementSpeedViolationCheckConfig(bool Verbose, int Limit, int Window, int SegmentsPerWindow, int ParalysisDuration, int MaxPingVariance);
 
@@ -914,7 +955,12 @@ public record SettingsConfig(
     /// <c>charactersDirectory</c> in <c>Settings.json</c>. Defaults to <c>Chars.dev</c> so development characters stay apart
     /// from real player saves.
     /// </summary>
-    string CharactersDirectory = "Chars.dev") {
+    string CharactersDirectory = "Chars.dev",
+    /// <summary>
+    /// Account store settings; JSON <c>auth</c> in <c>Settings.json</c>. Absent means the development defaults from
+    /// <see cref="AuthConfig"/> (<c>Data/arcania.dev.db</c>, 8-character minimum password).
+    /// </summary>
+    AuthConfig? Auth = null) {
     /// <summary>Default listen address: loopback only.</summary>
     public const string LoopbackBindHost = "127.0.0.1";
 
@@ -945,5 +991,15 @@ public record SettingsConfig(
     /// <summary>Listen address to use, falling back to loopback when the setting is blank.</summary>
     public string ResolveBindHost() {
         return string.IsNullOrWhiteSpace(BindHost) ? LoopbackBindHost : BindHost.Trim();
+    }
+
+    /// <summary>Account database path to open, falling back to <see cref="AuthConfig.DefaultDatabasePath"/> when <c>auth</c> is absent.</summary>
+    public string ResolveAuthDatabasePath() {
+        return (Auth ?? new AuthConfig()).ResolveDatabasePath();
+    }
+
+    /// <summary>Minimum password length to enforce, falling back to <see cref="Server.Auth.AccountRules.MinPasswordLength"/> when <c>auth</c> is absent.</summary>
+    public int ResolveAuthPasswordMinLength() {
+        return (Auth ?? new AuthConfig()).PasswordMinLength;
     }
 }

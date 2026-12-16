@@ -4,3 +4,5 @@ node_modules
 # Server-side per-character saves (development characters and any real player data)
 multiplayer/server/Chars/
 multiplayer/server/Chars.dev/
+# Server-side account database (development accounts and any real player accounts)
+multiplayer/server/Data/

@@ -70,5 +70,9 @@
   },
   "admin": {
     "gmNetworkIds": []
+  },
+  "auth": {
+    "databasePath": "Data/arcania.dev.db",
+    "passwordMinLength": 8
   }
 }

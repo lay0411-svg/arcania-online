@@ -8,6 +8,10 @@
 
   <ItemGroup>
     <PackageReference Include="Google.Protobuf" Version="3.34.0" />
+    <!-- Account store (Phase 1-1). SQLite keeps the single-file dev setup; the repository interface is what a
+         PostgreSQL implementation would replace. 10.0.16 is the .NET 10 servicing train (same as the SDK) and pulls
+         SQLitePCLRaw 2.1.14; 10.0.0 would pin 2.1.11, which NU1903 flags as vulnerable. -->
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
     <PackageReference Include="Grpc.Tools" Version="2.78.0">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
