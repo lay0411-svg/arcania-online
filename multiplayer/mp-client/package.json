@@ -1,6 +1,6 @@
 {
-    "name": "helbreath-mp-client",
-    "description": "Browser-based multiplayer Helbreath base client built with Phaser 3 and React.",
+    "name": "arcania-online-mp-client",
+    "description": "Browser-based multiplayer Arcania Online client built with Phaser 3 and React.",
     "version": "0.1.0",
     "author": "Erko Knoll",
     "license": "MIT",
