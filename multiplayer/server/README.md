@@ -39,7 +39,7 @@ The server binds `bindHost`:`port` from [`Config/Settings.json`](./Config/Settin
 
 All runtime behaviour — port, world layout, tick rate, view radii, anti-cheat tolerances, monster defaults, thread pinning, ping policy — is driven from JSON files in [`Config/`](./Config):
 
-- `Settings.json` — engine-wide knobs (listener `port`/`bindHost`, `charactersDirectory`, timing, anti-cheat)
+- `Settings.json` — engine-wide knobs (listener `port`/`bindHost`, `charactersDirectory`, `auth` account store, timing, anti-cheat)
 - `GameWorlds.json` — map list and per-world worker pinning
 - `Monsters.json`, `NPCs.json`, `Items.json`, `Spells.json` — content catalogs
 
@@ -83,6 +83,17 @@ Admin-only payloads: `ChangePlayerAttackDamage`, `ChangePlayerAttackRange`, `Cha
 
 Everything else stays available to normal players: movement, run/walk and attack modes, attack type / dash-attack preferences, appearance, bag + equipment + drop/pickup, spell casts, melee and ranged attacks, resurrection, chat, ping, logout, and portal travel (`WorldChangeRequest`, which is different from the GM free-teleport packet).
 
+### Accounts (Phase 1-1)
+
+The server now owns an **account store**. The WebSocket handshake still trusts the id the client sends — Phase 1-3 moves it onto these accounts — so nothing a player does today changes; what exists now is the identity layer the later phases build on.
+
+- **Where** — `Config/Settings.json` → `auth.databasePath`, default `Data/arcania.dev.db`. Like `Chars.dev`, that path is in `.gitignore`, so development accounts (and any real ones) never become part of a commit. The schema is applied on every boot, idempotently and in one transaction.
+- **Schema** — `accounts` (`account_id`, `username`, `username_normalized` **unique**, `password_hash`, `role` `'player'`/`'gm'` with a `CHECK` and a `'player'` default, `created_at_utc`, `updated_at_utc`, `last_login_at_utc`) plus `schema_meta`, which stores `schema_version` (currently `1`). Columns are the portable subset a PostgreSQL move keeps; timestamps are ISO-8601 UTC strings.
+- **Password storage** — PBKDF2-HMAC-SHA512 from the .NET runtime, 210,000 iterations, a fresh 16-byte random salt per password, a 32-byte key, and `CryptographicOperations.FixedTimeEquals` for comparison. The stored string is self-describing — `$pbkdf2-sha512$v1$i=210000$<salt>$<key>` — so the cost can be raised later without invalidating existing hashes; a successful login that verifies an older-cost hash rehashes it in place. Argon2id was considered and rejected for now: the only reachable .NET package is unmaintained, and callers only see `IPasswordHasher`, so swapping it later touches one class.
+- **Service** — `Auth/IAuthService` (`RegisterAsync`, `LoginAsync`) over `Persistence/IAccountRepository`; the SQLite implementation is one class behind that interface, which is also the seam a future `ICharacterRepository` (Phase 1-2) hangs off via `account_id`. Registration always creates a `Player`: a self-service signup cannot ask for GM authority, which Phase 1-4 will grant server-side.
+- **Usernames** are trimmed, Unicode-normalized (KC), and compared case-insensitively — `Hero`, `hero`, and `ＨＥＲＯ` are one account, and the unique index settles registration races rather than a read-then-write check.
+- **Failed logins** are indistinguishable: unknown account, wrong password, and an unparseable username all return `Invalid username or password.`, and a login with no stored hash to check still verifies against a throwaway hash so response timing does not reveal which usernames exist.
+
 ## Tests
 
 The xUnit suite lives in [`multiplayer/server.tests`](../server.tests) and drives the real server types in-process (no socket required):
@@ -97,6 +108,10 @@ dotnet test multiplayer/server.tests
 | `GmPacketSecurityTests` | every admin packet from a non-GM player leaves player/world state untouched, while a GM's identical packet applies |
 | `GameplayRegressionTests` | join + initial state, movement and collision, monster combat and death, spell cast, items (create/equip/unequip/drop/pickup), chat, save round-trip, reconnect, disconnect cleanup |
 | `SessionAuthenticatorTests` | session creation, duplicate connection, reconnect grace window, GM resolution on authenticate |
+| `Auth/AccountRulesTests`, `Auth/PasswordHasherTests` | username/password policy, canonical username form, hash format and fresh salt, malformed-hash handling, rehash signal |
+| `Auth/AuthServiceTests` | register/login against a real SQLite file, duplicate and case/Unicode variants, generic failure message, last-login stamping, rehash on login |
+| `Persistence/AccountSchemaTests` | schema creation and idempotency, role default and `CHECK`, unique username index, column round-trip |
+| `Auth/AuthBootstrapTests` | `auth` settings defaults, gitignore of the database, path resolution, repeated startup keeps accounts |
 
 `Infrastructure/TestWorld` builds a real `GameWorld` from the repository configuration with captured outbound callbacks, so new tests (experience, level-up, stat allocation) only need `JoinPlayer` / `Send` / `Advance`.
 
