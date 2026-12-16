@@ -238,6 +238,21 @@ public sealed class AuthServiceTests {
     }
 
     [Fact]
+    public async Task Register_ConcurrentAttemptsForTheSameName_ProduceExactlyOneAccount() {
+        using var database = new TempAccountDatabase();
+        var (service, repository, _) = await CreateServiceAsync(database);
+
+        // Both callers pass the pre-check before either inserts; the unique index is what decides.
+        var attempts = await Task.WhenAll(
+            service.RegisterAsync("Racer", Password),
+            service.RegisterAsync("racer", Password));
+
+        Assert.Single(attempts, result => result.Succeeded);
+        Assert.Single(attempts, result => result.Error == RegisterError.UsernameTaken);
+        Assert.NotNull(await repository.FindByNormalizedUsernameAsync("racer"));
+    }
+
+    [Fact]
     public async Task Login_DoesNotCreateRowsForUnknownAccounts() {
         using var database = new TempAccountDatabase();
         var (service, repository, _) = await CreateServiceAsync(database);
