@@ -878,7 +878,7 @@ public record MonsterDefaultsConfig(
     int RespawnTime = 3000);
 
 /// <summary>Runtime tuning for networking, visibility, tick rate, spawn, and anti-cheat checks.</summary>
-/// <remarks><see cref="Port"/> is the HTTP listener port (all interfaces). <see cref="MonsterDefaults"/> (<see cref="MonsterDefaultsConfig"/>) supplies server-wide monster catalog fallbacks. <see cref="MonsterDefaultsConfig.ChaseMaxDistance"/> when <see langword="null"/> applies no max-follow default for omitted catalog <c>chaseMaxDistance</c>. <see cref="Radius"/> (<see cref="RadiusConfig"/>) defines visibility view radii and camera-bounded spell targets.</remarks>
+/// <remarks><see cref="Port"/> and <see cref="BindHost"/> form the HTTP listener address (loopback by default, so a dev server is not exposed to the internet). <see cref="CharsDirectory"/> keeps the development character saves apart from any real player data. <see cref="MonsterDefaults"/> (<see cref="MonsterDefaultsConfig"/>) supplies server-wide monster catalog fallbacks. <see cref="MonsterDefaultsConfig.ChaseMaxDistance"/> when <see langword="null"/> applies no max-follow default for omitted catalog <c>chaseMaxDistance</c>. <see cref="Radius"/> (<see cref="RadiusConfig"/>) defines visibility view radii and camera-bounded spell targets.</remarks>
 public record SettingsConfig(
     int Port,
     TimingsConfig Timings,
@@ -903,4 +903,47 @@ public record SettingsConfig(
     /// <summary>After this many consecutive outbound encode/send failures (excluding cancellation), cancel the connection receive loop. Zero disables the circuit breaker. JSON <c>maxConsecutiveOutboundSendFailures</c>.</summary>
     int MaxConsecutiveOutboundSendFailures = 10,
     /// <summary>Admin (GM) session policy; JSON <c>admin</c> in <c>Settings.json</c>. Absent means no session holds GM authority.</summary>
-    AdminConfig? Admin = null);
+    AdminConfig? Admin = null,
+    /// <summary>
+    /// Host the HTTP listener binds to; JSON <c>bindHost</c> in <c>Settings.json</c>. Defaults to <c>127.0.0.1</c> so a dev server is
+    /// not reachable from the internet; set it to <c>0.0.0.0</c> only deliberately (e.g. a container or a private LAN test).
+    /// </summary>
+    string BindHost = "127.0.0.1",
+    /// <summary>
+    /// Directory (relative to the server working directory, or absolute) holding per-character save JSON; JSON
+    /// <c>charactersDirectory</c> in <c>Settings.json</c>. Defaults to <c>Chars.dev</c> so development characters stay apart
+    /// from real player saves.
+    /// </summary>
+    string CharactersDirectory = "Chars.dev") {
+    /// <summary>Default listen address: loopback only.</summary>
+    public const string LoopbackBindHost = "127.0.0.1";
+
+    /// <summary>Default character save directory for the bundled development server.</summary>
+    public const string DefaultCharactersDirectory = "Chars.dev";
+
+    /// <summary>True when the configured listener is reachable only from this machine.</summary>
+    public bool BindsToLoopbackOnly => HostIsLoopback(ResolveBindHost());
+
+    /// <summary>True when <paramref name="host"/> names the loopback interface (empty means the framework default).</summary>
+    public static bool HostIsLoopback(string? host) {
+        var trimmed = host?.Trim();
+        if (string.IsNullOrEmpty(trimmed)) {
+            return false;
+        }
+
+        return string.Equals(trimmed, "localhost", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(trimmed, "127.0.0.1", StringComparison.Ordinal) ||
+            string.Equals(trimmed, "::1", StringComparison.Ordinal) ||
+            string.Equals(trimmed, "[::1]", StringComparison.Ordinal);
+    }
+
+    /// <summary>Character save directory to use, falling back to the default when the setting is blank.</summary>
+    public string ResolveCharactersDirectory() {
+        return string.IsNullOrWhiteSpace(CharactersDirectory) ? DefaultCharactersDirectory : CharactersDirectory.Trim();
+    }
+
+    /// <summary>Listen address to use, falling back to loopback when the setting is blank.</summary>
+    public string ResolveBindHost() {
+        return string.IsNullOrWhiteSpace(BindHost) ? LoopbackBindHost : BindHost.Trim();
+    }
+}

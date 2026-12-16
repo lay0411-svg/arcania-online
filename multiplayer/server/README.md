@@ -31,7 +31,7 @@ cd multiplayer/server
 dotnet run
 ```
 
-The server binds the port configured in [`Config/Settings.json`](./Config/Settings.json) (default `1337`). Point the multiplayer client at it and connect.
+The server binds `bindHost`:`port` from [`Config/Settings.json`](./Config/Settings.json) — both default to a local-only setup (`127.0.0.1:1337`), so a dev server is **not** reachable from the internet. Point the multiplayer client (it defaults to `localhost`) at it and connect. To expose it deliberately (a container, a private LAN test), set `bindHost` to `0.0.0.0`; the server logs a warning when the listener is not loopback-only, because the bundled authentication trusts a client-supplied id.
 
 ---
 
@@ -39,7 +39,7 @@ The server binds the port configured in [`Config/Settings.json`](./Config/Settin
 
 All runtime behaviour — port, world layout, tick rate, view radii, anti-cheat tolerances, monster defaults, thread pinning, ping policy — is driven from JSON files in [`Config/`](./Config):
 
-- `Settings.json` — engine-wide knobs
+- `Settings.json` — engine-wide knobs (listener `port`/`bindHost`, `charactersDirectory`, timing, anti-cheat)
 - `GameWorlds.json` — map list and per-world worker pinning
 - `Monsters.json`, `NPCs.json`, `Items.json`, `Spells.json` — content catalogs
 
@@ -106,7 +106,8 @@ Network blips are expected in a real MMO, not treated as the player logging out.
 
 - The player's entity keeps its grid occupancy and visibility membership so other players still see them.
 - A fresh WebSocket connection that authenticates as the same session **reattaches** to the existing in-world character — no respawn, no re-entry, no state loss.
-- The server still **snapshots persisted character data to disk** when the socket closes (and on world transfer / orderly shutdown); see [`AUTHORIZATION_AND_STORAGE.md`](../docs/AUTHORIZATION_AND_STORAGE.md). The grace window affects **whether the avatar stays in the world** for others, not whether JSON under `Chars/` is updated.
+- The server still **snapshots persisted character data to disk** when the socket closes (and on world transfer / orderly shutdown); see [`AUTHORIZATION_AND_STORAGE.md`](../docs/AUTHORIZATION_AND_STORAGE.md). The grace window affects **whether the avatar stays in the world** for others, not whether JSON under the configured `charactersDirectory` is updated.
+- A reattach is only accepted **from the address the session authenticated from**, and it must present the **same character name**; a different address or a different name is refused and leaves the grace window untouched for the real client. This is a temporary guard for the id-only handshake — see the limits in `Security/ReconnectAddressPolicy.cs`.
 
 Only when the grace window elapses is the character fully removed from the world.
 
@@ -124,9 +125,9 @@ Course correction is **best-effort**, not a guarantee. When ping is unusually hi
 
 ## Authentication and persistence
 
-The bundled authentication and player-data storage is **intentionally bare-minimum** and is **not suitable for real-world deployment**. See **[`AUTHORIZATION_AND_STORAGE.md`](../docs/AUTHORIZATION_AND_STORAGE.md)** for how the WebSocket handshake, client `networkId`, and `Chars/*.json` saves work today, and why you should swap in a robust identity and persistence layer for production.
+The bundled authentication and player-data storage is **intentionally bare-minimum** and is **not suitable for real-world deployment**. See **[`AUTHORIZATION_AND_STORAGE.md`](../docs/AUTHORIZATION_AND_STORAGE.md)** for how the WebSocket handshake, client `networkId`, and `charsDirectory/*.json` saves work today, and why you should swap in a robust identity and persistence layer for production.
 
-In short, the stock server trusts a client-supplied id string and writes one JSON file per player under `Chars/` — enough for demos and local dev, not enough for real users. These concerns are left **at the discretion of the implementor** (accounts, tokens, OAuth, databases, backups, etc.).
+In short, the stock server trusts a client-supplied id string and writes one JSON file per player under `charactersDirectory` (default `Chars.dev`, so development characters stay apart from real player data) — enough for demos and local dev, not enough for real users. These concerns are left **at the discretion of the implementor** (accounts, tokens, OAuth, databases, backups, etc.).
 
 ---
 

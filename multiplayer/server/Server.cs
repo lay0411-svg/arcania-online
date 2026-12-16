@@ -51,7 +51,14 @@ var itemsById = Config.BuildItemCatalog(itemsConfig);
 var npcsConfig = await Config.LoadNpcsConfig();
 var npcsById = Config.BuildNpcCatalog(npcsConfig);
 var mapsDirectory = Path.Combine(Directory.GetCurrentDirectory(), "Config", "maps");
-var charsDirectory = Path.Combine(Directory.GetCurrentDirectory(), "Chars");
+var charsDirectory = ResolveDirectory(settings.ResolveCharactersDirectory());
+var bindHost = settings.ResolveBindHost();
+if (!settings.BindsToLoopbackOnly) {
+    Console.WriteLine(
+        $"[Server] WARNING: bindHost '{bindHost}' exposes the development server beyond this machine. " +
+        "The bundled authentication trusts a client-supplied id; keep 127.0.0.1 until the account handshake ships.");
+}
+Console.WriteLine($"[Server] Listening on http://{bindHost}:{settings.Port}, character saves in '{charsDirectory}'.");
 foreach (var gw in gameWorlds) {
     Config.ValidateGameWorldDwellAreas(gw, monstersById);
     Config.ValidateGameWorldNpcPlacements(gw, npcsById);
@@ -420,7 +427,7 @@ app.Map("/ws", async context => {
     }
 });
 
-await app.RunAsync($"http://0.0.0.0:{settings.Port}");
+await app.RunAsync($"http://{bindHost}:{settings.Port}");
 disconnectedPlayerCleanupCts.Cancel();
 worldTransferCts.Cancel();
 try {
@@ -433,6 +440,12 @@ try {
 }
 gcMonitor?.Dispose();
 
+
+static string ResolveDirectory(string configuredPath) {
+    return Path.IsPathRooted(configuredPath)
+        ? Path.GetFullPath(configuredPath)
+        : Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), configuredPath));
+}
 
 static GameWorldTeleportSet[] ResolveTeleportLocs(
     GameWorldConfig gameWorld,

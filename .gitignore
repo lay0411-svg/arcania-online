@@ -1,3 +1,6 @@
 node_modules
 .DS_Store
 .pnpm-store
+# Server-side per-character saves (development characters and any real player data)
+multiplayer/server/Chars/
+multiplayer/server/Chars.dev/

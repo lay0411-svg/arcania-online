@@ -1,5 +1,7 @@
 {
   "port": 1337,
+  "bindHost": "127.0.0.1",
+  "charactersDirectory": "Chars.dev",
   "initialMap": "aresden",
   "logoutTime": 5,
   "courseCorrection": true,
