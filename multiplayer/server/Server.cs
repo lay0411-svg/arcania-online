@@ -239,7 +239,8 @@ app.Map("/ws", async context => {
                     GmAccess.IsGm(settings.Admin, clientMessage.AuthenticateRequest.Id),
                     sessionsByNetworkId,
                     sessionsByServerId,
-                    DateTimeOffset.UtcNow);
+                    DateTimeOffset.UtcNow,
+                    context.Connection.RemoteIpAddress);
                 if (!sessionOpen.Succeeded) {
                     RequestDisconnect(sessionOpen.ErrorMessage);
                     return;
@@ -969,6 +970,11 @@ public sealed class PlayerSession {
     public Guid SessionId { get; }
     /// <summary>Logical world the player is joined to; updated after successful transfer-in.</summary>
     public string CurrentGameWorldId { get; set; }
+    /// <summary>
+    /// Remote address the session authenticated from, used by <see cref="ReconnectAddressPolicy"/> to refuse a
+    /// grace-window reattach from a different network address. Updated on every accepted authenticate/reattach.
+    /// </summary>
+    public System.Net.IPAddress? RemoteAddress { get; set; }
     /// <summary>
     /// True when this session's authenticate <c>networkId</c> is listed in <c>Settings.json</c> <c>admin.gmNetworkIds</c>.
     /// Written only by <see cref="Server.Admin.GmAccess"/> resolution inside the connection's authenticate path; read under <see cref="SyncRoot"/>.

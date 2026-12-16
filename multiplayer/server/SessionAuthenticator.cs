@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Net;
 using System.Net.WebSockets;
 using Server.Security;
 
@@ -34,7 +35,8 @@ public static class SessionAuthenticator {
         bool isGm,
         ConcurrentDictionary<string, PlayerSession> sessionsByNetworkId,
         ConcurrentDictionary<Guid, PlayerSession> sessionsByServerId,
-        DateTimeOffset nowUtc) {
+        DateTimeOffset nowUtc,
+        IPAddress? remoteAddress = null) {
         ArgumentNullException.ThrowIfNull(webSocket);
         ArgumentNullException.ThrowIfNull(sessionsByNetworkId);
         ArgumentNullException.ThrowIfNull(sessionsByServerId);
@@ -65,11 +67,22 @@ public static class SessionAuthenticator {
                         return new SessionOpenResult(false, null, false, "Reconnect window has expired.");
                     }
 
+                    // Grace-window takeover guard: only the address that authenticated this session may reattach it.
+                    // A refused attempt leaves the session untouched, so the real client can still reconnect.
+                    if (!ReconnectAddressPolicy.Matches(existingSession.RemoteAddress, remoteAddress)) {
+                        Console.WriteLine(
+                            $"[Server] Refused reconnect for session '{existingSession.NetworkId}': authenticated from " +
+                            $"'{ReconnectAddressPolicy.Describe(existingSession.RemoteAddress)}', reattach attempted from " +
+                            $"'{ReconnectAddressPolicy.Describe(remoteAddress)}'.");
+                        return new SessionOpenResult(false, null, false, "Reconnect came from a different network address.");
+                    }
+
                     existingSession.WebSocket = webSocket;
                     existingSession.DisconnectDeadlineUtc = null;
                     existingSession.CleanupStarted = false;
                     existingSession.CharacterName = trimmedCharacterName;
                     existingSession.IsGm = isGm;
+                    existingSession.RemoteAddress = remoteAddress;
                     LogGmStatus(existingSession, isGm, isReconnect: true);
                     return new SessionOpenResult(true, existingSession, true, null);
                 }
@@ -77,6 +90,7 @@ public static class SessionAuthenticator {
 
             var newSession = new PlayerSession(canonicalNetworkId, Guid.NewGuid(), initialGameWorldId, webSocket, trimmedCharacterName) {
                 IsGm = isGm,
+                RemoteAddress = remoteAddress,
             };
             if (!sessionsByNetworkId.TryAdd(canonicalNetworkId, newSession)) {
                 continue;
