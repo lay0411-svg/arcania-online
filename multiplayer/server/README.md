@@ -71,6 +71,35 @@ The server never trusts the client for gameplay-affecting state. Client packets 
 
 See [`CLIENT_SERVER_SYNC.md`](../docs/CLIENT_SERVER_SYNC.md) for the full guard table and how to intentionally desync a client via **Sync with server** to exercise every guard path.
 
+### Admin (GM) authority
+
+The multiplayer client ships developer dialogs that rewrite the local player's combat numbers, teleport anywhere, create items, summon monsters/NPCs, wipe the map, occupy cells, and change the weather. A modified client can send any packet, so the **server** decides who may use them:
+
+- `Config/Settings.json` → `admin.gmNetworkIds` lists the client identities (the `id` field of `AuthenticateRequest`, persisted in the browser client's `localStorage` under `gameState.networkId`) that hold GM authority. **The list is empty by default, meaning nobody is a GM**; add your own id to use the developer dialogs.
+- At authenticate the flag is resolved once in [`Admin/GmAccess.cs`](./Admin/GmAccess.cs) onto `PlayerSession.IsGm`, carried into the world as `GameWorldPlayer.IsGm`, and never settable from a packet. Reconnects re-resolve it; a world transfer carries it (`TransferPlayerInMessage.IsGm`).
+- `GameWorld.HandleClientPacket` checks `GmAccess.RequiresAdmin` **before** dispatching, so the handler never runs for a non-GM player: the packet is logged (`Rejected admin packet … from non-GM player …`) and dropped, with one `SendMessage` notice per connection.
+
+Admin-only payloads: `ChangePlayerAttackDamage`, `ChangePlayerAttackRange`, `ChangePlayerAttackSpeed`, `ChangePlayerAttackStunDuration`, `ChangePlayerCastSpeed`, `ChangePlayerMovementSpeed`, `PlayerTeleportRequested`, `CreateItemRequest`, `SummonMonsterRequested`, `KillAllMonstersRequested`, `SummonNpcRequest`, `KillAllNpcsRequest`, `MakeServerCellOccupiedRequest`, `WeatherChangeRequest`.
+
+Everything else stays available to normal players: movement, run/walk and attack modes, attack type / dash-attack preferences, appearance, bag + equipment + drop/pickup, spell casts, melee and ranged attacks, resurrection, chat, ping, logout, and portal travel (`WorldChangeRequest`, which is different from the GM free-teleport packet).
+
+## Tests
+
+The xUnit suite lives in [`multiplayer/server.tests`](../server.tests) and drives the real server types in-process (no socket required):
+
+```bash
+dotnet test multiplayer/server.tests
+```
+
+| File | Covers |
+|------|--------|
+| `GmAccessTests` | which payloads require GM, allowlist matching (case/whitespace), default-deny settings |
+| `GmPacketSecurityTests` | every admin packet from a non-GM player leaves player/world state untouched, while a GM's identical packet applies |
+| `GameplayRegressionTests` | join + initial state, movement and collision, monster combat and death, spell cast, items (create/equip/unequip/drop/pickup), chat, save round-trip, reconnect, disconnect cleanup |
+| `SessionAuthenticatorTests` | session creation, duplicate connection, reconnect grace window, GM resolution on authenticate |
+
+`Infrastructure/TestWorld` builds a real `GameWorld` from the repository configuration with captured outbound callbacks, so new tests (experience, level-up, stat allocation) only need `JoinPlayer` / `Send` / `Advance`.
+
 ### Anti-disconnect measures
 
 Network blips are expected in a real MMO, not treated as the player logging out. When a session drops, the `PlayerSession` stays alive and the avatar **remains active in the game world** for `timings.disconnectTime` seconds (configurable). During this grace window:
