@@ -62,7 +62,4 @@ public static class AuthMessages {
 
     /// <summary>Reply when a registration collides with an existing username.</summary>
     public const string UsernameTaken = "That username is already taken.";
-
-    /// <summary>Reply when a login/registration arrives before the caller supplied anything.</summary>
-    public const string MissingCredentials = "Username and password are required.";
 }
