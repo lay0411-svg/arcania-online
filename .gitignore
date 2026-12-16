@@ -4,5 +4,8 @@ node_modules
 # Server-side per-character saves (development characters and any real player data)
 multiplayer/server/Chars/
 multiplayer/server/Chars.dev/
+# Timestamped backups the character migrator takes before it registers legacy saves
+multiplayer/server/Chars.dev.backup.*/
+multiplayer/server/Chars.backup.*/
 # Server-side account database (development accounts and any real player accounts)
 multiplayer/server/Data/
