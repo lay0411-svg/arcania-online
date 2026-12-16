@@ -10,6 +10,7 @@ using Mmorpg.Network;
 using Server;
 using Server.Admin;
 using Server.Auth;
+using Server.Characters;
 using Server.Security;
 using Server.World;
 using Server.World.Game;
@@ -58,6 +59,21 @@ var charsDirectory = ResolveDirectory(settings.ResolveCharactersDirectory());
 var authServices = await AuthBootstrap.StartAsync(settings);
 Console.WriteLine(
     $"[Server] Account store ready: '{authServices.DatabasePath}' (schema v{authServices.SchemaVersion}).");
+// Phase 1-2: the character table comes up in the same file (schema v2) and every existing Chars.dev save is preserved as
+// an unclaimed character. Login still runs on the client-supplied id until Phase 1-3, so the JSON save path below is
+// unchanged and remains what a player's character actually loads from.
+var characterServices = await CharacterBootstrap.StartAsync(
+    settings,
+    charsDirectory,
+    log: message => Console.WriteLine($"[Server] {message}"));
+var characterMigration = characterServices.Migration;
+Console.WriteLine(
+    $"[Server] Character store ready: schema v{characterServices.SchemaVersion}, " +
+    (characterMigration is null
+        ? "legacy character scan not completed."
+        : $"legacy saves scanned {characterMigration.ScannedFiles}, newly unclaimed {characterMigration.Migrated}, " +
+          $"already registered {characterMigration.AlreadyRegistered}, skipped {characterMigration.Skipped}" +
+          (characterMigration.BackupDirectory is null ? " (no backup needed)." : $", backup '{characterMigration.BackupDirectory}'.")));
 var bindHost = settings.ResolveBindHost();
 if (!settings.BindsToLoopbackOnly) {
     Console.WriteLine(
