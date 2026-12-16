@@ -86,17 +86,52 @@ internal sealed class TestWorld : IDisposable {
     }
 
     /// <summary>Reattaches an existing session (reconnect grace) without recreating the entity.</summary>
-    public void Reconnect(TestSession session) {
+    public void Reconnect(TestSession session, bool? isGm = null) {
         Arena.EnqueueAsync(new PlayerReconnectedMessage(
                 session.SessionId,
                 session.Capture,
                 session.RequestDisconnect,
                 session.RequestWorldChange,
-                session.CharacterName))
+                session.CharacterName,
+                isGm ?? session.IsGm))
             .AsTask()
             .GetAwaiter()
             .GetResult();
         Flush();
+    }
+
+    /// <summary>Spawns a transferred-in player from another world with the given server-resolved GM authority.</summary>
+    public TestSession TransferIn(string characterName, bool isGm, int? spawnX = null, int? spawnY = null) {
+        var session = new TestSession(Guid.NewGuid(), characterName, isGm);
+        var state = new PlayerPersistenceState(
+            GameWorldId: "other-world",
+            X: 0,
+            Y: 0,
+            MovementSpeedMs: 100,
+            CastSpeedMs: 1200,
+            AttackSpeedMs: 600,
+            AttackRange: 3,
+            Damage: 100,
+            StunDuration: 500,
+            AttackType: 1,
+            AttackMode: false,
+            RunMode: false,
+            AllowDashAttack: true,
+            CharacterName: characterName);
+        Arena.EnqueueAsync(new TransferPlayerInMessage(
+                new TransferredPlayerState(session.SessionId, state),
+                spawnX,
+                spawnY,
+                session.Capture,
+                session.RequestDisconnect,
+                session.RequestWorldChange,
+                session.InterruptLogoutDueToCombat,
+                isGm))
+            .AsTask()
+            .GetAwaiter()
+            .GetResult();
+        Flush();
+        return session;
     }
 
     /// <summary>Delivers one client packet for <paramref name="session"/> and processes it.</summary>

@@ -9,6 +9,7 @@ using Microsoft.Extensions.Hosting;
 using Mmorpg.Network;
 using Server;
 using Server.Admin;
+using Server.Security;
 using Server.World;
 using Server.World.Game;
 using Server.World.Global;
@@ -33,7 +34,7 @@ var appLifetime = app.Services.GetRequiredService<IHostApplicationLifetime>();
 var settings = await Config.LoadSettings();
 var gcMonitor = settings.Debug.EnableGcLogs ? new GarbageCollectorMonitor() : null;
 var worldRegistry = new WorldRegistry(settings, workerCount: settings.Threads.GameWorldWorkers, tickInterval: TimeSpan.FromMilliseconds(settings.GameWorld.TickInterval));
-var sessionsByNetworkId = new ConcurrentDictionary<string, PlayerSession>(StringComparer.Ordinal);
+var sessionsByNetworkId = new ConcurrentDictionary<string, PlayerSession>(StringComparer.OrdinalIgnoreCase);
 var sessionsByServerId = new ConcurrentDictionary<Guid, PlayerSession>();
 
 var gameWorlds = await Config.LoadGameWorldsConfig();
@@ -271,7 +272,7 @@ app.Map("/ws", async context => {
                     session.RequestWorldChange = RequestWorldChange;
                 }
                 GameWorldMessage gameWorldMessage = isReconnect
-                    ? new PlayerReconnectedMessage(session.SessionId, EnqueueOutgoingMessage, RequestDisconnect, RequestWorldChange, session.CharacterName)
+                    ? new PlayerReconnectedMessage(session.SessionId, EnqueueOutgoingMessage, RequestDisconnect, RequestWorldChange, session.CharacterName, session.IsGm)
                     : new PlayerConnectedMessage(
                         session.SessionId,
                         EnqueueOutgoingMessage,
@@ -451,7 +452,7 @@ static string GetCurrentGameWorldId(PlayerSession session) {
 }
 
 static PlayerPersistenceState? LoadPlayerPersistenceState(string charsDirectory, string networkId) {
-    var savePath = GetPlayerSavePath(charsDirectory, networkId);
+    var savePath = PlayerIdentity.ResolvePlayerSavePath(charsDirectory, networkId);
     if (savePath is null || !File.Exists(savePath)) {
         return null;
     }
@@ -467,7 +468,7 @@ static PlayerPersistenceState? LoadPlayerPersistenceState(string charsDirectory,
 
 static void SavePlayerPersistenceState(string charsDirectory, string networkId, PlayerPersistenceState state) {
     ArgumentNullException.ThrowIfNull(state);
-    var savePath = GetPlayerSavePath(charsDirectory, networkId);
+    var savePath = PlayerIdentity.ResolvePlayerSavePath(charsDirectory, networkId);
     if (savePath is null) {
         Console.Error.WriteLine($"[Server] Skipping player save for invalid network id '{networkId}'.");
         return;
@@ -482,17 +483,6 @@ static void SavePlayerPersistenceState(string charsDirectory, string networkId, 
     } catch (Exception ex) {
         Console.Error.WriteLine($"[Server] Failed to save player '{networkId}' to '{savePath}': {ex}");
     }
-}
-
-static string? GetPlayerSavePath(string charsDirectory, string networkId) {
-    if (string.IsNullOrWhiteSpace(networkId) ||
-        networkId.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
-        networkId.Contains(Path.DirectorySeparatorChar) ||
-        networkId.Contains(Path.AltDirectorySeparatorChar)) {
-        return null;
-    }
-
-    return Path.Combine(charsDirectory, $"{networkId}.json");
 }
 
 static (string WorldId, PlayerPersistenceState State) ResolveLoadedPlayerJoin(
@@ -970,7 +960,8 @@ public sealed class PlayerSession {
 
     /// <summary>Per-session lock for fields mutated from the WebSocket loop and background tasks.</summary>
     public object SyncRoot { get; } = new();
-    /// <summary>Client-supplied stable identity string (e.g. from authenticate payload).</summary>
+    /// <summary>Client-supplied stable identity string (e.g. from authenticate payload), stored in canonical form.</summary>
+    /// <remarks>Always <see cref="PlayerIdentity.NormalizeNetworkId"/> output: trimmed, lower-case, one spelling per player.</remarks>
     public string NetworkId { get; }
     /// <summary>Display name from the client authenticate payload.</summary>
     public string CharacterName { get; set; }

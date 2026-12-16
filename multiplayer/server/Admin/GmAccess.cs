@@ -1,4 +1,5 @@
 using Mmorpg.Network;
+using Server.Security;
 
 namespace Server.Admin;
 
@@ -58,21 +59,26 @@ public static class GmAccess {
 
     /// <summary>
     /// True when <paramref name="networkId"/> (the stable id sent in <c>AuthenticateRequest</c>) is listed in
-    /// <c>Settings.json</c> <c>admin.gmNetworkIds</c>. Comparison ignores case and surrounding whitespace; an
-    /// empty or absent allowlist grants GM authority to nobody.
+    /// <c>Settings.json</c> <c>admin.gmNetworkIds</c>. Both sides go through <see cref="PlayerIdentity.NormalizeNetworkId"/>
+    /// (trim + invariant lower-case), so case or whitespace variants of a listed id resolve to the same decision the
+    /// session key uses; an empty or absent allowlist grants GM authority to nobody.
     /// </summary>
     public static bool IsGm(AdminConfig? admin, string? networkId) {
         if (admin?.GmNetworkIds is not { Length: > 0 } gmNetworkIds || string.IsNullOrWhiteSpace(networkId)) {
             return false;
         }
 
-        var candidate = networkId.Trim();
+        var candidate = PlayerIdentity.NormalizeNetworkId(networkId);
+        if (candidate.Length == 0) {
+            return false;
+        }
+
         foreach (var gmNetworkId in gmNetworkIds) {
             if (string.IsNullOrWhiteSpace(gmNetworkId)) {
                 continue;
             }
 
-            if (string.Equals(gmNetworkId.Trim(), candidate, StringComparison.OrdinalIgnoreCase)) {
+            if (string.Equals(PlayerIdentity.NormalizeNetworkId(gmNetworkId), candidate, StringComparison.Ordinal)) {
                 return true;
             }
         }

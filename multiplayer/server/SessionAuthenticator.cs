@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net.WebSockets;
+using Server.Security;
 
 namespace Server;
 
@@ -20,6 +21,11 @@ public readonly record struct SessionOpenResult(bool Succeeded, PlayerSession? S
 /// </remarks>
 public static class SessionAuthenticator {
     /// <summary>Attempts to open (or reattach) the session that owns <paramref name="webSocket"/>.</summary>
+    /// <remarks>
+    /// <paramref name="networkId"/> is canonicalized through <see cref="PlayerIdentity.TryNormalizeNetworkId"/> before it
+    /// is used as a dictionary key, so spelling variants (case, surrounding whitespace) of one player share one session
+    /// instead of creating a second live session for the same character.
+    /// </remarks>
     public static SessionOpenResult TryOpenSession(
         string networkId,
         string characterName,
@@ -33,8 +39,8 @@ public static class SessionAuthenticator {
         ArgumentNullException.ThrowIfNull(sessionsByNetworkId);
         ArgumentNullException.ThrowIfNull(sessionsByServerId);
 
-        if (string.IsNullOrWhiteSpace(networkId)) {
-            return new SessionOpenResult(false, null, false, "Authentication id is required.");
+        if (!PlayerIdentity.TryNormalizeNetworkId(networkId, out var canonicalNetworkId, out var networkIdError)) {
+            return new SessionOpenResult(false, null, false, networkIdError);
         }
 
         var trimmedCharacterName = characterName.Trim();
@@ -43,7 +49,7 @@ public static class SessionAuthenticator {
         }
 
         while (true) {
-            if (sessionsByNetworkId.TryGetValue(networkId, out var existingSession)) {
+            if (sessionsByNetworkId.TryGetValue(canonicalNetworkId, out var existingSession)) {
                 lock (existingSession.SyncRoot) {
                     if (existingSession.WebSocket is not null) {
                         return new SessionOpenResult(false, null, false, "This player is already connected.");
@@ -69,10 +75,10 @@ public static class SessionAuthenticator {
                 }
             }
 
-            var newSession = new PlayerSession(networkId, Guid.NewGuid(), initialGameWorldId, webSocket, trimmedCharacterName) {
+            var newSession = new PlayerSession(canonicalNetworkId, Guid.NewGuid(), initialGameWorldId, webSocket, trimmedCharacterName) {
                 IsGm = isGm,
             };
-            if (!sessionsByNetworkId.TryAdd(networkId, newSession)) {
+            if (!sessionsByNetworkId.TryAdd(canonicalNetworkId, newSession)) {
                 continue;
             }
             if (!sessionsByServerId.TryAdd(newSession.SessionId, newSession)) {

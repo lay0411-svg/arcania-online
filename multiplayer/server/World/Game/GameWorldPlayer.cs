@@ -181,11 +181,19 @@ public class GameWorldPlayer : GameWorldActionableEntity {
 
     /// <summary>
     /// True only when this session authenticated with a network id listed in <c>Settings.json</c>
-    /// <c>admin.gmNetworkIds</c>. Fixed for the lifetime of the in-world entity (set from the authenticate/session
-    /// handoff) and never settable from a client packet: <see cref="Server.Admin.GmAccess.RequiresAdmin"/> reads it
-    /// before any admin-only handler runs.
+    /// <c>admin.gmNetworkIds</c>. Written from the authenticate/session handoff and refreshed from the server-resolved
+    /// session flag on reconnect (<see cref="SetGmAuthority"/>); never settable from a client packet:
+    /// <see cref="Server.Admin.GmAccess.RequiresAdmin"/> reads it before any admin-only handler runs.
     /// </summary>
-    public bool IsGm { get; }
+    public bool IsGm { get; private set; }
+
+    /// <summary>
+    /// Replaces the GM authority of an existing in-world player with the server-side decision for the reattached
+    /// session, so a reconnect cannot keep authority that was revoked (or miss authority that was granted).
+    /// </summary>
+    public void SetGmAuthority(bool isGm) {
+        IsGm = isGm;
+    }
 
     public GameWorldPlayer(
         Guid sessionId,

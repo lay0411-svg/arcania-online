@@ -518,6 +518,7 @@ public sealed class GameWorld : IWorkerWorld {
         }
 
         reconnectedPlayer.SetCharacterName(reconnectedMessage.CharacterName);
+        reconnectedPlayer.SetGmAuthority(reconnectedMessage.IsGm);
         reconnectedPlayer.AttachConnection(reconnectedMessage.SendMessage, reconnectedMessage.RequestDisconnect);
         Spawn.SendInitialState(gameWorldRef, reconnectedPlayer, includeSpells: true);
         Spawn.SendInitialGameWorldState(gameWorldRef, reconnectedPlayer);

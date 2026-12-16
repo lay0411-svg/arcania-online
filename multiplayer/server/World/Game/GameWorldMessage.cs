@@ -78,12 +78,15 @@ public sealed record PlayerConnectedMessage(
     bool IsGm = false) : GameWorldMessage;
 
 /// <summary>Existing in-world player attached a new socket after disconnect grace.</summary>
+/// <remarks><see cref="IsGm"/> re-applies the server-resolved session authority so a reconnect cannot keep stale GM rights.</remarks>
 public sealed record PlayerReconnectedMessage(
     Guid SessionId,
     Action<ServerMessage> SendMessage,
     Action<string?> RequestDisconnect,
     Action<WorldTransferDestination> RequestWorldChange,
-    string CharacterName) : GameWorldMessage;
+    string CharacterName,
+    /// <summary>True when the reattached session holds GM authority; defaults to least privilege.</summary>
+    bool IsGm = false) : GameWorldMessage;
 
 /// <summary>Socket closed; <paramref name="SessionRemainsActive"/> controls whether others still see a disconnected ghost in range.</summary>
 public sealed record PlayerDisconnectedMessage(Guid SessionId, bool SessionRemainsActive) : GameWorldMessage;
