@@ -1,4 +1,4 @@
-# Helbreath Base Game
+# Arcania Online
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
 [![Built with Phaser 3](https://img.shields.io/badge/Engine-Phaser%203-8A2BE2)](https://phaser.io/)
@@ -6,7 +6,7 @@
 [![Play Demo](https://img.shields.io/badge/Demo-Live-blue)](https://hbexplorer.helbreath.workers.dev/)
 [![Discord](https://img.shields.io/badge/Chat-Discord-5865F2)](https://discord.gg/P4tBdGRC3q)
 
-Helbreath Base Game is a browser-based recreation of the classic [Helbreath](https://helbreath.fandom.com/wiki/Helbreath_Wiki) client, built with [Phaser 3](https://phaser.io/) and [React](https://react.dev/), paired with an authoritative multiplayer game server written in **C# / .NET 10** that communicates over **WebSockets** with **Protobuf** messages. It is designed as a foundation for building 2D (MMO)(A)RPG-style projects and is best thought of as a playable base client + server or lightweight game framework rather than a complete game.
+Arcania Online is a browser-based recreation of the classic [Helbreath](https://helbreath.fandom.com/wiki/Helbreath_Wiki) client, built with [Phaser 3](https://phaser.io/) and [React](https://react.dev/), paired with an authoritative multiplayer game server written in **C# / .NET 10** that communicates over **WebSockets** with **Protobuf** messages. It is designed as a foundation for building 2D (MMO)(A)RPG-style projects and is best thought of as a playable base client + server or lightweight game framework rather than a complete game.
 
 The repository already includes a substantial amount of core functionality:
 
@@ -32,7 +32,7 @@ Join the [Discord server](https://discord.gg/P4tBdGRC3q) for discussion, questio
 
 ## Demo
 
-![Helbreath Base Game screenshot](./screenshot.png)
+![Arcania Online screenshot](./screenshot.png)
 
 Play the live demos here:
 
