@@ -8,6 +8,7 @@ using Google.Protobuf;
 using Microsoft.Extensions.Hosting;
 using Mmorpg.Network;
 using Server;
+using Server.Admin;
 using Server.World;
 using Server.World.Game;
 using Server.World.Global;
@@ -229,19 +230,22 @@ app.Map("/ws", async context => {
                 var initialGameWorldId = settings.SpawnToRandomMap && gameWorlds.Length > 0
                     ? gameWorlds[Random.Shared.Next(gameWorlds.Length)].Id
                     : settings.InitialMap;
-                if (!TryAuthenticatePlayer(
+                var sessionOpen = SessionAuthenticator.TryOpenSession(
                     clientMessage.AuthenticateRequest.Id,
                     clientMessage.AuthenticateRequest.CharacterName,
-                    webSocket,
                     initialGameWorldId,
+                    webSocket,
+                    GmAccess.IsGm(settings.Admin, clientMessage.AuthenticateRequest.Id),
                     sessionsByNetworkId,
                     sessionsByServerId,
-                    out authenticatedSession,
-                    out var isReconnect,
-                    out var authenticationError)) {
-                    RequestDisconnect(authenticationError);
+                    DateTimeOffset.UtcNow);
+                if (!sessionOpen.Succeeded) {
+                    RequestDisconnect(sessionOpen.ErrorMessage);
                     return;
                 }
+
+                authenticatedSession = sessionOpen.Session;
+                var isReconnect = sessionOpen.IsReconnect;
 
                 var session = authenticatedSession ?? throw new InvalidOperationException("Authenticated session was not created.");
                 PlayerPersistenceState? loadedPlayerState = null;
@@ -275,7 +279,8 @@ app.Map("/ws", async context => {
                         RequestWorldChange,
                         loadedPlayerState,
                         session.CharacterName,
-                        CreateInterruptLogoutDueToCombat(session));
+                        CreateInterruptLogoutDueToCombat(session),
+                        session.IsGm);
                 GlobalWorldMessage globalWorldMessage = isReconnect
                     ? new GlobalPlayerReconnectedMessage(session.SessionId, EnqueueOutgoingMessage, session.CharacterName)
                     : new GlobalPlayerConnectedMessage(session.SessionId, EnqueueOutgoingMessage, session.CharacterName);
@@ -411,79 +416,6 @@ try {
 }
 gcMonitor?.Dispose();
 
-/// <summary>
-/// Creates a new session or reattaches an existing one within the reconnect grace window.
-/// Duplicate live connections and expired reconnect windows are rejected.
-/// </summary>
-static bool TryAuthenticatePlayer(
-    string networkId,
-    string characterName,
-    WebSocket webSocket,
-    string initialGameWorldId,
-    ConcurrentDictionary<string, PlayerSession> sessionsByNetworkId,
-    ConcurrentDictionary<Guid, PlayerSession> sessionsByServerId,
-    out PlayerSession? session,
-    out bool isReconnect,
-    out string? errorMessage) {
-    session = null;
-    isReconnect = false;
-    errorMessage = null;
-
-    if (string.IsNullOrWhiteSpace(networkId)) {
-        errorMessage = "Authentication id is required.";
-        return false;
-    }
-
-    var trimmedCharacterName = characterName.Trim();
-    if (string.IsNullOrEmpty(trimmedCharacterName)) {
-        errorMessage = "Character name is required.";
-        return false;
-    }
-
-    while (true) {
-        if (sessionsByNetworkId.TryGetValue(networkId, out var existingSession)) {
-            lock (existingSession.SyncRoot) {
-                if (existingSession.WebSocket is not null) {
-                    errorMessage = "This player is already connected.";
-                    return false;
-                }
-                if (existingSession.CleanupStarted) {
-                    errorMessage = "Reconnect window has expired.";
-                    return false;
-                }
-                if (!existingSession.DisconnectDeadlineUtc.HasValue) {
-                    errorMessage = "This player is already connected.";
-                    return false;
-                }
-                if (existingSession.DisconnectDeadlineUtc.Value <= DateTimeOffset.UtcNow) {
-                    existingSession.CleanupStarted = true;
-                    errorMessage = "Reconnect window has expired.";
-                    return false;
-                }
-
-                existingSession.WebSocket = webSocket;
-                existingSession.DisconnectDeadlineUtc = null;
-                existingSession.CleanupStarted = false;
-                existingSession.CharacterName = trimmedCharacterName;
-                session = existingSession;
-                isReconnect = true;
-                return true;
-            }
-        }
-
-        var newSession = new PlayerSession(networkId, Guid.NewGuid(), initialGameWorldId, webSocket, trimmedCharacterName);
-        if (!sessionsByNetworkId.TryAdd(networkId, newSession)) {
-            continue;
-        }
-        if (!sessionsByServerId.TryAdd(newSession.SessionId, newSession)) {
-            sessionsByNetworkId.TryRemove(networkId, out _);
-            continue;
-        }
-
-        session = newSession;
-        return true;
-    }
-}
 
 static GameWorldTeleportSet[] ResolveTeleportLocs(
     GameWorldConfig gameWorld,
@@ -727,6 +659,7 @@ static async Task RunWorldTransferLoopAsync(
             Action<ServerMessage>? sendMessage;
             Action<string?>? requestDisconnect;
             Action<WorldTransferDestination>? requestWorldChange;
+            bool sessionIsGm;
             lock (session.SyncRoot) {
                 if (session.IsWorldTransferPending ||
                     string.Equals(session.CurrentGameWorldId, request.TargetWorldId, StringComparison.Ordinal) ||
@@ -741,6 +674,7 @@ static async Task RunWorldTransferLoopAsync(
                 sendMessage = session.SendMessage;
                 requestDisconnect = session.RequestDisconnect;
                 requestWorldChange = session.RequestWorldChange;
+                sessionIsGm = session.IsGm;
                 session.IsWorldTransferPending = true;
             }
 
@@ -781,7 +715,8 @@ static async Task RunWorldTransferLoopAsync(
                         sendMessage!,
                         requestDisconnect!,
                         requestWorldChange!,
-                        CreateInterruptLogoutDueToCombat(session)),
+                        CreateInterruptLogoutDueToCombat(session),
+                        sessionIsGm),
                     cancellationToken);
                 var persistedState = await CapturePlayerPersistenceStateAsync(
                     worldRegistry,
@@ -1043,6 +978,11 @@ public sealed class PlayerSession {
     public Guid SessionId { get; }
     /// <summary>Logical world the player is joined to; updated after successful transfer-in.</summary>
     public string CurrentGameWorldId { get; set; }
+    /// <summary>
+    /// True when this session's authenticate <c>networkId</c> is listed in <c>Settings.json</c> <c>admin.gmNetworkIds</c>.
+    /// Written only by <see cref="Server.Admin.GmAccess"/> resolution inside the connection's authenticate path; read under <see cref="SyncRoot"/>.
+    /// </summary>
+    public bool IsGm { get; set; }
     /// <summary>Active socket for this session when connected; null while in reconnect grace.</summary>
     public WebSocket? WebSocket { get; set; }
     /// <summary>Enqueues protobuf <see cref="ServerMessage"/> to the connection send loop.</summary>
