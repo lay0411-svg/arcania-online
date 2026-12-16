@@ -325,6 +325,10 @@ message RequestMovement {
 message WorldChangeRequest {
   string world_id = 1;
   string game_world_id = 2;
+  /**
+   * Legacy client hint, kept for wire compatibility only. The server ignores it for normal players and always
+   * resolves the destination from its own portal table; only a server-side GM session may use `false` to travel freely.
+   */
   bool validate_teleport = 3;
 }
 

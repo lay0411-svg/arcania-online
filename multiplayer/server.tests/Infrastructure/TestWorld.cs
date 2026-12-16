@@ -1,5 +1,6 @@
 using System.Net.WebSockets;
 using Mmorpg.Network;
+using Server.Helpers;
 using Server.Utils;
 using Server.World;
 using Server.World.Game;
@@ -21,7 +22,11 @@ internal sealed class TestWorld : IDisposable {
     private readonly WorldWorker worker;
     private readonly ServerTestData data;
 
-    public TestWorld(ServerTestData? data = null, string worldId = "test-world", string map = "aresden") {
+    public TestWorld(
+        ServerTestData? data = null,
+        string worldId = "test-world",
+        string map = "aresden",
+        IReadOnlyList<GameWorldTeleportSet>? teleportLocs = null) {
         this.data = data ?? ServerTestData.Instance;
         Occupancy = this.data.CreateOccupancy(map);
         worker = new WorldWorker("test-worker", TimeSpan.FromMilliseconds(20));
@@ -35,7 +40,8 @@ internal sealed class TestWorld : IDisposable {
             this.data.MonstersById,
             this.data.SpellsById,
             this.data.ItemsById,
-            this.data.NpcsById);
+            this.data.NpcsById,
+            teleportLocs: teleportLocs);
         Arena.AttachToWorker(worker);
     }
 
@@ -47,6 +53,18 @@ internal sealed class TestWorld : IDisposable {
 
     /// <summary>Configuration shared by every fixture.</summary>
     public ServerTestData Data => data;
+
+    /// <summary>
+    /// Cell a player is spawned at on this map when the world has no teleports, i.e. the center cell resolved to the
+    /// nearest walkable cell. Portal tests place a teleport source here so a joining player stands next to it.
+    /// </summary>
+    public (int X, int Y) CenterSpawnCell {
+        get {
+            var maxRadius = Math.Max(Occupancy.SizeX, Occupancy.SizeY);
+            return Location.FindNearestFreeLocation(Occupancy.IsFree, Occupancy.SizeX / 2, Occupancy.SizeY / 2, maxRadius)
+                ?? throw new InvalidOperationException("Map has no free cell near its center.");
+        }
+    }
 
     /// <summary>Joins a player and returns its session handle.</summary>
     public TestSession JoinPlayer(string characterName = "Tester", bool isGm = false, Guid? sessionId = null) {

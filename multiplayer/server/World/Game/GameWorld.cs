@@ -1142,6 +1142,21 @@ public sealed class GameWorld : IWorkerWorld {
         }
     }
 
+    /// <summary>
+    /// Routes a portal/world-change request to the transfer loop, but only after the server has confirmed a configured
+    /// portal next to the player's authoritative cell.
+    /// </summary>
+    /// <remarks>
+    /// The client's <c>validate_teleport</c> flag is <b>never</b> trusted for a normal player: a modified client can set it
+    /// to <see langword="false"/> to demand a transfer from anywhere, so the server always resolves the destination from
+    /// the portal table itself (<see cref="teleportTargetsBySourceCell"/>). A player without a portal in reach is refused
+    /// even when the flag is <see langword="false"/>.
+    /// <para>
+    /// The only exception keys off <see cref="GameWorldPlayer.IsGm"/>, which is decided on the server from
+    /// <c>Settings.json</c> <c>admin.gmNetworkIds</c> — never from a packet — so an unvalidated free transfer stays a GM
+    /// tool and cannot be requested by spoofing the client flag.
+    /// </para>
+    /// </remarks>
     private void HandleWorldChangeRequest(GameWorldPlayer player, WorldChangeRequest request) {
         if (player.IsDead) {
             return;
@@ -1156,14 +1171,22 @@ public sealed class GameWorld : IWorkerWorld {
             string.Equals(request.WorldId, id, StringComparison.Ordinal)) {
             return;
         }
-        if (!request.ValidateTeleport) {
-            player.RequestWorldChange(new WorldTransferDestination(request.WorldId, null, null));
-            return;
-        }
+
         var teleportTarget = ResolveTeleportTargetNearPlayer(player, request.WorldId);
         if (teleportTarget is null) {
+            if (player.IsGm && !request.ValidateTeleport) {
+                // GM-only free travel: authority comes from the server-side IsGm flag, not from the client request.
+                Console.WriteLine(
+                    $"[GameWorld:{id}] GM player '{player.PlayerId}' requested an unvalidated transfer to world '{request.WorldId}'.");
+                player.RequestWorldChange(new WorldTransferDestination(request.WorldId, null, null));
+                return;
+            }
+
             Console.WriteLine(
-                $"[GameWorld:{id}] Invalid teleport coordinates from player '{player.PlayerId}' at ({player.PosX}, {player.PosY}) for requested world '{request.WorldId}'.");
+                $"[GameWorld:{id}] Rejected world change for player '{player.PlayerId}' at ({player.PosX}, {player.PosY}) to '{request.WorldId}': no portal within {TeleportValidationRadius} cells (client validate_teleport={request.ValidateTeleport}).");
+            NetworkManager.SendToPlayer(
+                player,
+                NetworkManager.CreateSendMessage("You are not standing on a portal that leads there."));
             return;
         }
 
