@@ -1,6 +1,6 @@
 {
-    "name": "helbreath-sp-client",
-    "description": "Browser-based single-player Helbreath base client built with Phaser 3 and React.",
+    "name": "arcania-online-sp-client",
+    "description": "Browser-based single-player Arcania Online client built with Phaser 3 and React.",
     "version": "0.8.0",
     "author": "Erko Knoll",
     "license": "MIT",
