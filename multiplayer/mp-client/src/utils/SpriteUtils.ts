@@ -66,7 +66,7 @@ export function isTreeSpriteIndex(spriteIndex: number): boolean {
 }
 
 /**
- * Draws the application title "Helbreath" with subtitle "Explorer"
+ * Draws the application title "Arcania" with subtitle "Online"
  * and a black stripe background for better readability.
  * 
  * @param scene - The Phaser scene to draw the title on
@@ -75,7 +75,7 @@ export function drawAppTitle(scene: Scene): void {
     const width = scene.scale.width;
     const height = scene.scale.height;
 
-    // Add title "Helbreath" at top half middle
+    // Add title "Arcania" at top half middle
     const titleY = height / 4; // Top half middle
     const subtitleY = titleY + 60; // Below the title (increased spacing for larger fonts)
     
@@ -98,7 +98,7 @@ export function drawAppTitle(scene: Scene): void {
     stripe.setAlpha(0.5); // 50% opacity
     stripe.setDepth(9); // Behind the text (text is at depth 10)
     
-    const titleText = scene.add.text(width / 2, titleY, 'Helbreath', {
+    const titleText = scene.add.text(width / 2, titleY, 'Arcania', {
         fontFamily: 'Georgia, serif',
         fontSize: `${titleFontSize}px`,
         color: '#d4af37', // Theme's golden color
@@ -112,8 +112,8 @@ export function drawAppTitle(scene: Scene): void {
         titleText.setLetterSpacing(2);
     }
 
-    // Add subtitle "Explorer" below title
-    const subtitleText = scene.add.text(width / 2, subtitleY, 'Explorer', {
+    // Add subtitle "Online" below title
+    const subtitleText = scene.add.text(width / 2, subtitleY, 'Online', {
         fontFamily: 'Georgia, serif',
         fontSize: `${subtitleFontSize}px`,
         color: '#d4af37', // Theme's golden color
