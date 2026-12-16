@@ -668,7 +668,26 @@ public static class Config {
         if (tm.AntiHackTimingLagFactor < 0 || tm.AntiHackTimingLagFactor > 1) {
             throw new ArgumentOutOfRangeException(nameof(tm.AntiHackTimingLagFactor), "Anti-hack timing lag factor must be between zero and one inclusive.");
         }
+        ValidateAdminConfig(settings.Admin);
         return settings;
+    }
+
+    /// <summary>Verifies <c>admin.gmNetworkIds</c> holds only non-empty, unique network ids.</summary>
+    private static void ValidateAdminConfig(AdminConfig? admin) {
+        if (admin?.GmNetworkIds is not { Length: > 0 } gmNetworkIds) {
+            return;
+        }
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var gmNetworkId in gmNetworkIds) {
+            if (string.IsNullOrWhiteSpace(gmNetworkId)) {
+                throw new InvalidOperationException("admin.gmNetworkIds entries must be non-empty strings.");
+            }
+
+            if (!seen.Add(gmNetworkId.Trim())) {
+                throw new InvalidOperationException($"admin.gmNetworkIds contains duplicate entry '{gmNetworkId.Trim()}'.");
+            }
+        }
     }
 }
 
@@ -801,6 +820,17 @@ public record GameWorldConfig(
     GameWorldDwellAreaConfig[]? DwellAreas = null,
     GameWorldNpcPlacementConfig[]? Npcs = null);
 
+/// <summary>Admin (GM) session policy; JSON <c>admin</c> in <c>Settings.json</c>.</summary>
+/// <remarks>
+/// <see cref="GmNetworkIds"/> lists the authenticate <c>networkId</c> values that hold GM authority; an empty or
+/// omitted list grants GM authority to nobody. The resolved flag lands on <c>Server.PlayerSession.IsGm</c> and is
+/// carried into the world as <c>Server.World.Game.GameWorldPlayer.IsGm</c>, where it gates the admin-only packets
+/// listed in <see cref="Server.Admin.GmAccess"/>.
+/// </remarks>
+public record AdminConfig(
+    /// <summary>Stable client identity strings (case-insensitive) allowed to use admin-only packets.</summary>
+    string[]? GmNetworkIds = null);
+
 /// <summary>Thresholds for detecting impossibly fast movement and applying server-side paralysis.</summary>
 public record MovementSpeedViolationCheckConfig(bool Verbose, int Limit, int Window, int SegmentsPerWindow, int ParalysisDuration, int MaxPingVariance);
 
@@ -871,4 +901,6 @@ public record SettingsConfig(
     /// <summary>When true, serialize outbound protobuf with <c>MessageExtensions.WriteTo(Span&lt;byte&gt;)</c> instead of <see cref="System.IO.MemoryStream"/> + <see cref="Google.Protobuf.CodedOutputStream"/>; JSON <c>enableZeroCopyProtobufTransfer</c> in <c>Settings.json</c>. Produces less garbage, but in benchmarks reduces throughput versus the stream path.</summary>
     bool EnableZeroCopyProtobufTransfer = false,
     /// <summary>After this many consecutive outbound encode/send failures (excluding cancellation), cancel the connection receive loop. Zero disables the circuit breaker. JSON <c>maxConsecutiveOutboundSendFailures</c>.</summary>
-    int MaxConsecutiveOutboundSendFailures = 10);
+    int MaxConsecutiveOutboundSendFailures = 10,
+    /// <summary>Admin (GM) session policy; JSON <c>admin</c> in <c>Settings.json</c>. Absent means no session holds GM authority.</summary>
+    AdminConfig? Admin = null);
