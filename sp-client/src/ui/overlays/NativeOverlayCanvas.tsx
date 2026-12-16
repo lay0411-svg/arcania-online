@@ -475,10 +475,10 @@ export function NativeOverlayCanvas({ gameRef }: NativeOverlayCanvasProps) {
                 <>
                     <div ref={loginTitleRef} className="native-overlay-login-title" aria-hidden="true">
                         <h1 ref={loginTitleMainRef} className="native-overlay-login-title__main">
-                            Helbreath
+                            Arcania
                         </h1>
                         <p ref={loginTitleSubtitleRef} className="native-overlay-login-title__subtitle">
-                            Explorer
+                            Online
                         </p>
                     </div>
                     <button
