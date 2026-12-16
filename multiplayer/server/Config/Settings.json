@@ -65,5 +65,8 @@
   "debug": {
     "enableGcLogs": false,
     "profileMonstersAILoop": false
+  },
+  "admin": {
+    "gmNetworkIds": []
   }
 }
