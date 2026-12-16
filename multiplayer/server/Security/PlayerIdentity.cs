@@ -20,6 +20,12 @@ public static class PlayerIdentity {
     public const int MaxNetworkIdLength = 128;
 
     /// <summary>
+    /// Maximum accepted length of a character display name. The stock client has no input limit, and the name is shown to
+    /// other players and used in save files, so the server caps it here (20 collated characters keeps room for Korean names).
+    /// </summary>
+    public const int MaxCharacterNameLength = 20;
+
+    /// <summary>
     /// Canonical network id: trimmed and lower-cased with the invariant culture, so case and surrounding whitespace can
     /// never split one player into two sessions or two save files.
     /// </summary>
@@ -85,6 +91,64 @@ public static class PlayerIdentity {
         }
 
         return builder.ToString();
+    }
+
+    /// <summary>
+    /// Validates and canonicalizes a character display name from <c>AuthenticateRequest.character_name</c>: required,
+    /// no control characters, whitespace collapsed, length capped by <see cref="MaxCharacterNameLength"/>.
+    /// </summary>
+    /// <param name="raw">Value from the authenticate request or a stored save file.</param>
+    /// <param name="normalized">Canonical name to store and show; empty when validation fails.</param>
+    /// <param name="error">Client-facing reason when validation fails; null on success.</param>
+    public static bool TryNormalizeCharacterName(string? raw, out string normalized, out string? error) {
+        normalized = string.Empty;
+        if (string.IsNullOrWhiteSpace(raw)) {
+            error = "Character name is required.";
+            return false;
+        }
+
+        if (ContainsControlCharacter(raw)) {
+            error = "Character name contains invalid characters.";
+            return false;
+        }
+
+        var candidate = CollapseWhitespace(raw);
+        if (candidate.Length == 0) {
+            error = "Character name is required.";
+            return false;
+        }
+
+        if (candidate.Length > MaxCharacterNameLength) {
+            error = $"Character name cannot exceed {MaxCharacterNameLength} characters.";
+            return false;
+        }
+
+        normalized = candidate;
+        error = null;
+        return true;
+    }
+
+    /// <summary>Canonical display name, or an empty string when <paramref name="raw"/> is not a usable name.</summary>
+    public static string NormalizeCharacterName(string? raw) {
+        return TryNormalizeCharacterName(raw, out var normalized, out _) ? normalized : string.Empty;
+    }
+
+    /// <summary>
+    /// Name the server must use for a newly authenticated session: the name already stored with the character wins, so a
+    /// returning client cannot rename or impersonate a saved character. A save without a usable name (older files, first
+    /// login) keeps the validated client name.
+    /// </summary>
+    public static string ResolveStoredCharacterName(string? storedName, string? clientName) {
+        var stored = NormalizeCharacterName(storedName);
+        return stored.Length > 0 ? stored : NormalizeCharacterName(clientName);
+    }
+
+    /// <summary>True when two display names refer to the same character (canonical form, ordinal ignore case).</summary>
+    public static bool CharacterNamesEqual(string? left, string? right) {
+        var normalizedLeft = NormalizeCharacterName(left);
+        var normalizedRight = NormalizeCharacterName(right);
+        return normalizedLeft.Length > 0 &&
+            string.Equals(normalizedLeft, normalizedRight, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>

@@ -1,4 +1,5 @@
 using Mmorpg.Network;
+using Server.Security;
 using Server.World;
 
 namespace Server.World.Global;
@@ -27,7 +28,20 @@ public sealed class GlobalWorldPlayer {
     public bool Disconnected { get; private set; }
 
     public void SetCharacterName(string value) {
-        characterName = value.Trim();
+        var normalized = PlayerIdentity.NormalizeCharacterName(value);
+        if (normalized.Length == 0) {
+            return;
+        }
+
+        // Chat shows this name, so once the server has announced it the session cannot change it: a later message with a
+        // different name (e.g. a reconnect that typed another name) must not let the client take someone else's identity.
+        if (characterName.Length > 0 && !PlayerIdentity.CharacterNamesEqual(characterName, normalized)) {
+            Console.WriteLine(
+                $"[GlobalWorld] Ignored character name change to '{normalized}' for session '{SessionId}'; keeping '{characterName}'.");
+            return;
+        }
+
+        characterName = normalized;
     }
 
     public void AttachConnection(Action<ServerMessage> value) {

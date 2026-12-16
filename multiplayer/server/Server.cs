@@ -264,6 +264,21 @@ app.Map("/ws", async context => {
                             session.CurrentGameWorldId = resolvedGameWorldId;
                         }
                     }
+
+                    // The saved character owns its name: a client that came back with a different name (a modded client,
+                    // or someone who learned this network id) must not rename or impersonate the stored character.
+                    loadedPlayerState = ApplySavedCharacterName(session, loadedPlayerState);
+
+                    // The duplicate-name check ran against the client's name; the stored name it was replaced with may
+                    // already belong to someone else (older saves, or a name added elsewhere), so check again.
+                    if (SessionAuthenticator.IsCharacterNameInUse(session.CharacterName, session.NetworkId, sessionsByNetworkId)) {
+                        Console.WriteLine(
+                            $"[Server] Refused login for '{session.NetworkId}': saved character name '{session.CharacterName}' is already in use.");
+                        DiscardUnusedSession(session, sessionsByNetworkId, sessionsByServerId);
+                        authenticatedSession = null;
+                        RequestDisconnect("That character name is already in use.");
+                        return;
+                    }
                 }
 
                 currentGameWorldId = session.CurrentGameWorldId;
@@ -465,6 +480,47 @@ static PlayerPersistenceState? LoadPlayerPersistenceState(string charsDirectory,
         Console.Error.WriteLine($"[Server] Failed to load player save '{savePath}': {ex.Message}");
         return null;
     }
+}
+
+/// <summary>Drops a session that authenticated but cannot be used, so it does not sit in the dictionaries as a ghost.</summary>
+static void DiscardUnusedSession(
+    PlayerSession session,
+    ConcurrentDictionary<string, PlayerSession> sessionsByNetworkId,
+    ConcurrentDictionary<Guid, PlayerSession> sessionsByServerId) {
+    lock (session.SyncRoot) {
+        session.WebSocket = null;
+        session.SendMessage = null;
+        session.RequestDisconnect = null;
+        session.RequestWorldChange = null;
+        session.CleanupStarted = true;
+        session.DisconnectDeadlineUtc = null;
+    }
+
+    sessionsByServerId.TryRemove(session.SessionId, out _);
+    sessionsByNetworkId.TryRemove(session.NetworkId, out _);
+}
+
+/// <summary>
+/// Makes the stored character the owner of its display name: when a save exists with a usable name, the session (and the
+/// in-world player, via the persisted state) uses that name instead of whatever the client sent, and the difference is
+/// logged. A save without a stored name (older files) keeps the client name.
+/// </summary>
+static PlayerPersistenceState? ApplySavedCharacterName(PlayerSession session, PlayerPersistenceState? state) {
+    if (state is null || !PlayerIdentity.TryNormalizeCharacterName(state.CharacterName, out var savedName, out _)) {
+        return state;
+    }
+
+    lock (session.SyncRoot) {
+        if (!PlayerIdentity.CharacterNamesEqual(session.CharacterName, savedName)) {
+            Console.WriteLine(
+                $"[Server] Character name '{session.CharacterName}' from the client was replaced by the saved name " +
+                $"'{savedName}' for network id '{session.NetworkId}'.");
+        }
+
+        session.CharacterName = savedName;
+    }
+
+    return state with { CharacterName = savedName };
 }
 
 static void SavePlayerPersistenceState(string charsDirectory, string networkId, PlayerPersistenceState state) {

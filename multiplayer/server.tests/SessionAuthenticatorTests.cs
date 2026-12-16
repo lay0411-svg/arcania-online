@@ -84,7 +84,9 @@ public sealed class SessionAuthenticatorTests {
             session.DisconnectDeadlineUtc = Now.AddSeconds(20);
         }
 
-        var reconnect = Authenticate("user-1", "Hyeon-renamed", isGm: true, Now.AddSeconds(5), newSocket);
+        // A reattach continues the same character, so the name must match; a different name is rejected
+        // (ReconnectHijackTests / CharacterNameSecurityTests cover that attempt).
+        var reconnect = Authenticate("user-1", "Hyeon", isGm: true, Now.AddSeconds(5), newSocket);
 
         Assert.True(reconnect.Succeeded);
         Assert.True(reconnect.IsReconnect);
@@ -92,7 +94,7 @@ public sealed class SessionAuthenticatorTests {
         Assert.Same(newSocket, session.WebSocket);
         Assert.Null(session.DisconnectDeadlineUtc);
         Assert.False(session.CleanupStarted);
-        Assert.Equal("Hyeon-renamed", session.CharacterName);
+        Assert.Equal("Hyeon", session.CharacterName);
         Assert.True(session.IsGm, "GM authority is resolved again from the allowlist on every authenticate");
         Assert.Single(byServerId);
     }

@@ -180,6 +180,14 @@ public sealed class GlobalWorld : IWorkerWorld {
         }
     }
 
+    /// <summary>
+    /// Fans a chat line out to every connected player.
+    /// </summary>
+    /// <remarks>
+    /// The sender name comes from <see cref="GlobalWorldPlayer.CharacterName"/>, which only the server assigns (validated at
+    /// authenticate and kept for the session by <see cref="GlobalWorldPlayer.SetCharacterName"/>). The request carries no
+    /// name field, so a modified client has nothing to spoof here.
+    /// </remarks>
     private void HandleChatMessageSendRequest(GlobalWorldPlayer sender, ChatMessageSendRequest request) {
         var message = request.Message.Trim();
         if (string.IsNullOrEmpty(message)) {

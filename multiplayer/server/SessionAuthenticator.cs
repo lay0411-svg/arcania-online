@@ -45,9 +45,8 @@ public static class SessionAuthenticator {
             return new SessionOpenResult(false, null, false, networkIdError);
         }
 
-        var trimmedCharacterName = characterName.Trim();
-        if (string.IsNullOrEmpty(trimmedCharacterName)) {
-            return new SessionOpenResult(false, null, false, "Character name is required.");
+        if (!PlayerIdentity.TryNormalizeCharacterName(characterName, out var trimmedCharacterName, out var characterNameError)) {
+            return new SessionOpenResult(false, null, false, characterNameError);
         }
 
         while (true) {
@@ -65,6 +64,15 @@ public static class SessionAuthenticator {
                     if (existingSession.DisconnectDeadlineUtc.Value <= nowUtc) {
                         existingSession.CleanupStarted = true;
                         return new SessionOpenResult(false, null, false, "Reconnect window has expired.");
+                    }
+
+                    // A reattach continues the same character: the display name is what other players already saw in the
+                    // world and in chat, so a different name here is either a bug or an impersonation attempt.
+                    if (!PlayerIdentity.CharacterNamesEqual(existingSession.CharacterName, trimmedCharacterName)) {
+                        Console.WriteLine(
+                            $"[Server] Refused reconnect for session '{existingSession.NetworkId}': character name " +
+                            $"'{trimmedCharacterName}' does not match the session's '{existingSession.CharacterName}'.");
+                        return new SessionOpenResult(false, null, false, "Reconnect name does not match this character.");
                     }
 
                     // Grace-window takeover guard: only the address that authenticated this session may reattach it.
@@ -88,6 +96,10 @@ public static class SessionAuthenticator {
                 }
             }
 
+            if (IsCharacterNameInUse(trimmedCharacterName, canonicalNetworkId, sessionsByNetworkId)) {
+                return new SessionOpenResult(false, null, false, "That character name is already in use.");
+            }
+
             var newSession = new PlayerSession(canonicalNetworkId, Guid.NewGuid(), initialGameWorldId, webSocket, trimmedCharacterName) {
                 IsGm = isGm,
                 RemoteAddress = remoteAddress,
@@ -103,6 +115,40 @@ public static class SessionAuthenticator {
             LogGmStatus(newSession, isGm, isReconnect: false);
             return new SessionOpenResult(true, newSession, false, null);
         }
+    }
+
+    /// <summary>
+    /// True when another session that is still live or still inside its reconnect grace already uses
+    /// <paramref name="characterName"/>. Sessions already marked for cleanup no longer reserve their name, so a player
+    /// who comes back after the grace window is not blocked by their own stale entry.
+    /// </summary>
+    /// <remarks>
+    /// Public so <c>Server.cs</c> can re-check after it replaces a client-supplied name with the name stored with the
+    /// character: the first check runs before that replacement, so a stored name could otherwise enter twice.
+    /// </remarks>
+    public static bool IsCharacterNameInUse(
+        string characterName,
+        string exceptNetworkId,
+        ConcurrentDictionary<string, PlayerSession> sessionsByNetworkId) {
+        var canonicalNetworkId = PlayerIdentity.NormalizeNetworkId(exceptNetworkId);
+        foreach (var (otherNetworkId, otherSession) in sessionsByNetworkId) {
+            if (string.Equals(otherNetworkId, canonicalNetworkId, StringComparison.OrdinalIgnoreCase)) {
+                continue;
+            }
+
+            string otherName;
+            bool otherStillReserves;
+            lock (otherSession.SyncRoot) {
+                otherName = otherSession.CharacterName;
+                otherStillReserves = !otherSession.CleanupStarted;
+            }
+
+            if (otherStillReserves && PlayerIdentity.CharacterNamesEqual(otherName, characterName)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Logs the admin flag resolved for a session so operators can see who holds GM authority.</summary>
