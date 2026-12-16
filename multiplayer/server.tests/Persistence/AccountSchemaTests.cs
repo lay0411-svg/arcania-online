@@ -41,6 +41,7 @@ public sealed class AccountSchemaTests {
         }
 
         Assert.Contains(AccountSchema.AccountsTable, tables);
+        Assert.Contains(AccountSchema.CharactersTable, tables);
         Assert.Contains(AccountSchema.SchemaMetaTable, tables);
     }
 

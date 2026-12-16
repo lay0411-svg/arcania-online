@@ -12,7 +12,7 @@ namespace Server.Persistence;
 /// <para>
 /// Every call opens its own pooled connection, so the repository is safe to use from several request/worker threads and
 /// needs no lock around it. <c>busyTimeout</c> makes a writer wait for a competing writer instead of failing instantly;
-/// the only writer in Phase 1-1 is registration and login bookkeeping.
+/// the only writers here are registration, login bookkeeping, and — since Phase 1-2 — character saves in the same file.
 /// </para>
 /// <para>
 /// Timestamps are written as ISO-8601 round-trip strings in UTC (<c>2026-12-17T07:08:09.1234567+00:00</c>): they sort
@@ -26,8 +26,6 @@ public sealed class SqliteAccountRepository : IAccountRepository {
     /// <summary>SQLite's <c>SQLITE_CONSTRAINT_UNIQUE</c> extended error code.</summary>
     private const int SqliteUniqueConstraintError = 2067;
 
-    private const int BusyTimeoutSeconds = 15;
-
     private const string SelectColumns =
         "account_id, username, username_normalized, password_hash, role, created_at_utc, updated_at_utc, last_login_at_utc";
 
@@ -39,54 +37,25 @@ public sealed class SqliteAccountRepository : IAccountRepository {
         ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
 
         DatabasePath = Path.GetFullPath(databasePath);
-        connectionString = new SqliteConnectionStringBuilder {
-            DataSource = DatabasePath,
-            Mode = SqliteOpenMode.ReadWriteCreate,
-            Pooling = true,
-            DefaultTimeout = BusyTimeoutSeconds,
-        }.ToString();
+        connectionString = SqliteStore.BuildConnectionString(DatabasePath);
     }
 
     /// <summary>Absolute path of the database file this repository uses.</summary>
     public string DatabasePath { get; }
 
     /// <inheritdoc />
-    public async Task InitializeAsync(CancellationToken cancellationToken = default) {
-        var directory = Path.GetDirectoryName(DatabasePath);
-        if (!string.IsNullOrEmpty(directory)) {
-            Directory.CreateDirectory(directory);
-        }
-
-        await using var connection = await OpenAsync(cancellationToken);
-
-        // Write-ahead logging lets a future reader (character lookups) run while a login writes; the setting is
-        // persisted in the file, so this is a one-time upgrade for a fresh database and a no-op afterwards.
-        await using (var pragma = connection.CreateCommand()) {
-            pragma.CommandText = "PRAGMA journal_mode = WAL;";
-            await pragma.ExecuteScalarAsync(cancellationToken);
-        }
-
-        await using var transaction = (SqliteTransaction)await connection.BeginTransactionAsync(cancellationToken);
-        foreach (var statement in AccountSchema.InitializationStatements) {
-            await using var command = connection.CreateCommand();
-            command.Transaction = transaction;
-            command.CommandText = statement;
-            await command.ExecuteNonQueryAsync(cancellationToken);
-        }
-
-        await transaction.CommitAsync(cancellationToken);
-    }
+    /// <remarks>
+    /// The whole store schema — accounts and, since Phase 1-2, characters — is applied by <see cref="SqliteStore"/>, which
+    /// only runs the steps newer than the version already recorded, so a Phase 1-1 database upgrades to version 2 in
+    /// place and a second boot changes nothing.
+    /// </remarks>
+    public Task InitializeAsync(CancellationToken cancellationToken = default) =>
+        SqliteStore.InitializeAsync(DatabasePath, cancellationToken);
 
     /// <inheritdoc />
     public async Task<int> GetSchemaVersionAsync(CancellationToken cancellationToken = default) {
         await using var connection = await OpenAsync(cancellationToken);
-        await using var command = connection.CreateCommand();
-        command.CommandText = $"SELECT value FROM {AccountSchema.SchemaMetaTable} WHERE key = $key LIMIT 1;";
-        command.Parameters.AddWithValue("$key", AccountSchema.SchemaVersionKey);
-        var value = await command.ExecuteScalarAsync(cancellationToken);
-        return value is string text && int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var version)
-            ? version
-            : 0;
+        return await SqliteStore.ReadVersionAsync(connection, cancellationToken);
     }
 
     /// <inheritdoc />
@@ -179,16 +148,8 @@ public sealed class SqliteAccountRepository : IAccountRepository {
         await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
-    private async Task<SqliteConnection> OpenAsync(CancellationToken cancellationToken) {
-        var connection = new SqliteConnection(connectionString);
-        try {
-            await connection.OpenAsync(cancellationToken);
-            return connection;
-        } catch {
-            await connection.DisposeAsync();
-            throw;
-        }
-    }
+    private Task<SqliteConnection> OpenAsync(CancellationToken cancellationToken) =>
+        SqliteStore.OpenAsync(connectionString, cancellationToken);
 
     private static StoredAccount ReadAccount(SqliteDataReader reader) {
         var accountId = reader.GetInt64(0);
