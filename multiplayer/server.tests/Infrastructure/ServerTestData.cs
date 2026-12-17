@@ -1,3 +1,4 @@
+using Server.Leveling;
 using Server.Utils;
 using Server.World.Game;
 
@@ -61,6 +62,8 @@ internal sealed class ServerTestData {
 
     private static ServerTestData Load() {
         var settings = TestRepository.LoadConfig<SettingsConfig>("Settings.json");
+        // Phase 2-1: tests run on the packaged experience table, exactly like the server does at startup.
+        LevelRules.Configure(LevelTable.FromConfig(TestRepository.LoadConfig<LevelTableConfig>("Levels.json")));
         var monsters = TestRepository.LoadConfig<MonsterConfig[]>("Monsters.json");
         var (bySprite, byId) = Config.BuildMonsterCatalog(monsters);
         var spells = TestRepository.LoadConfig<SpellConfig[]>("Spells.json");

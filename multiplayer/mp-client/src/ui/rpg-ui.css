@@ -650,3 +650,383 @@
     background: linear-gradient(180deg, var(--rpg-brown-light) 0%, var(--rpg-brown-medium) 100%);
     color: var(--rpg-gold-light);
 }
+
+/* ------------------------------------------------------------------ */
+/* Character HUD (Phase 2-1): level, experience, HP and MP             */
+/* Bottom-left so it never fights the dialog stack or the minimap.     */
+/* ------------------------------------------------------------------ */
+
+.player-hud {
+    position: fixed;
+    left: 50%;
+    bottom: 12px;
+    transform: translateX(-50%);
+    z-index: 9600;
+    box-sizing: border-box;
+    width: 268px;
+    max-width: calc(100vw - 24px);
+    padding: 8px 10px 9px;
+    border: 2px solid var(--rpg-leather);
+    border-radius: 6px;
+    background: linear-gradient(135deg,
+        rgba(74, 44, 26, 0.94) 0%,
+        rgba(45, 24, 16, 0.94) 100%);
+    box-shadow:
+        inset 0 2px 4px rgba(0, 0, 0, 0.3),
+        0 4px 12px rgba(0, 0, 0, 0.45),
+        0 0 0 1px rgba(112, 66, 20, 0.45);
+    color: var(--rpg-parchment);
+    font-family: 'Georgia', serif;
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+    user-select: none;
+}
+
+.player-hud-header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 5px;
+}
+
+.player-hud-level {
+    color: var(--rpg-gold-light);
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
+    white-space: nowrap;
+}
+
+.player-hud-stats {
+    color: rgba(244, 228, 193, 0.85);
+    font-size: 10px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.player-hud-exp-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 6px;
+}
+
+.player-hud-bar {
+    position: relative;
+    flex: 1 1 auto;
+    height: 8px;
+    min-width: 0;
+    border: 1px solid rgba(0, 0, 0, 0.55);
+    border-radius: 3px;
+    background: rgba(0, 0, 0, 0.45);
+    overflow: hidden;
+}
+
+.player-hud-bar-exp {
+    height: 6px;
+}
+
+.player-hud-bar-fill {
+    height: 100%;
+    width: 0;
+    transition: width 160ms linear;
+}
+
+.player-hud-bar-exp .player-hud-bar-fill {
+    background: linear-gradient(90deg, var(--rpg-gold-dark) 0%, var(--rpg-gold-light) 100%);
+}
+
+.player-hud-bar-hp .player-hud-bar-fill {
+    background: linear-gradient(90deg, #8f2118 0%, #d94a35 100%);
+}
+
+.player-hud-bar-mp .player-hud-bar-fill {
+    background: linear-gradient(90deg, #1f3f80 0%, #4a86e8 100%);
+}
+
+.player-hud-exp-numbers,
+.player-hud-vital-numbers {
+    font-size: 10px;
+    color: rgba(244, 228, 193, 0.92);
+    white-space: nowrap;
+}
+
+.player-hud-vitals {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.player-hud-vital {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.player-hud-vital-label {
+    flex: 0 0 18px;
+    color: rgba(244, 228, 193, 0.8);
+    font-size: 10px;
+    letter-spacing: 0.06em;
+}
+
+.player-hud-vital-numbers {
+    flex: 0 0 auto;
+    min-width: 74px;
+    text-align: right;
+}
+
+.player-hud-exp-gain {
+    position: absolute;
+    right: 10px;
+    top: -18px;
+    color: var(--rpg-gold-light);
+    font-size: 12px;
+    font-weight: 700;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+    animation: player-hud-exp-gain-fade 1.6s ease-out forwards;
+}
+
+@keyframes player-hud-exp-gain-fade {
+    0% { opacity: 0; transform: translateY(4px); }
+    15% { opacity: 1; transform: translateY(0); }
+    70% { opacity: 1; transform: translateY(-4px); }
+    100% { opacity: 0; transform: translateY(-10px); }
+}
+
+.player-hud-levelup {
+    position: fixed;
+    left: 50%;
+    top: 16%;
+    z-index: 9600;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    box-sizing: border-box;
+    max-width: min(90vw, 420px);
+    padding: 8px 18px;
+    border: 2px solid var(--rpg-gold-dark);
+    border-radius: 8px;
+    background: linear-gradient(135deg,
+        rgba(74, 44, 26, 0.95) 0%,
+        rgba(26, 15, 10, 0.95) 100%);
+    box-shadow:
+        inset 0 2px 4px rgba(0, 0, 0, 0.35),
+        0 6px 18px rgba(0, 0, 0, 0.55);
+    color: var(--rpg-parchment);
+    font-family: 'Georgia', serif;
+    text-align: center;
+    transform: translateX(-50%);
+    pointer-events: none;
+    animation: player-hud-levelup-pop 3.2s ease-out forwards;
+}
+
+.player-hud-levelup-title {
+    color: var(--rpg-gold-light);
+    font-size: 20px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-shadow: 0 2px 6px rgba(0, 0, 0, 0.8);
+}
+
+.player-hud-levelup-detail {
+    font-size: 11px;
+    color: rgba(244, 228, 193, 0.92);
+}
+
+@keyframes player-hud-levelup-pop {
+    0% { opacity: 0; transform: translateX(-50%) scale(0.92); }
+    8% { opacity: 1; transform: translateX(-50%) scale(1); }
+    80% { opacity: 1; transform: translateX(-50%) scale(1); }
+    100% { opacity: 0; transform: translateX(-50%) scale(1); }
+}
+
+/* Portrait phones (390×844): a single slim bar across the bottom edge, above the dialog column so the numbers stay
+   readable, and pointer-events none so it never blocks a tap on the panel underneath. */
+@media (max-width: 480px) {
+    .player-hud {
+        left: 6px;
+        right: 6px;
+        bottom: max(3px, env(safe-area-inset-bottom));
+        width: auto;
+        max-width: none;
+        transform: none;
+        z-index: 10050;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 3px 8px;
+        border-width: 2px;
+    }
+
+    .player-hud-header {
+        flex: 0 0 auto;
+        margin-bottom: 0;
+        gap: 0;
+    }
+
+    .player-hud-level {
+        font-size: 12px;
+    }
+
+    .player-hud-stats {
+        display: none;
+    }
+
+    .player-hud-exp-row {
+        flex: 1 1 auto;
+        margin-bottom: 0;
+        min-width: 0;
+        gap: 4px;
+    }
+
+    .player-hud-exp-numbers,
+    .player-hud-vital-numbers,
+    .player-hud-vital-label {
+        font-size: 8.5px;
+    }
+
+    .player-hud-vital-label {
+        display: none;
+    }
+
+    .player-hud-vital-numbers {
+        min-width: 0;
+    }
+
+    .player-hud-vitals {
+        flex: 0 0 auto;
+        flex-direction: row;
+        gap: 5px;
+    }
+
+    .player-hud-vital {
+        gap: 3px;
+    }
+
+    .player-hud-bar {
+        height: 6px;
+        min-width: 22px;
+    }
+
+    .player-hud-bar-hp,
+    .player-hud-bar-mp {
+        flex: 0 0 30px;
+        width: 30px;
+    }
+
+    .player-hud-bar-exp {
+        height: 5px;
+    }
+
+    .player-hud-levelup {
+        top: 12%;
+        z-index: 10060;
+        padding: 6px 12px;
+    }
+
+    .player-hud-levelup-title {
+        font-size: 16px;
+    }
+
+    .player-hud-levelup-detail {
+        font-size: 10px;
+    }
+}
+
+/* Landscape phones (844×390): short height, so keep the panel tight and low. */
+@media (orientation: landscape) and (max-height: 480px) {
+    .player-hud {
+        left: 6px;
+        right: 6px;
+        bottom: 3px;
+        width: auto;
+        max-width: none;
+        transform: none;
+        z-index: 10050;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 3px 8px;
+    }
+
+    .player-hud-header {
+        flex: 0 0 auto;
+    }
+
+    .player-hud-stats {
+        display: none;
+    }
+
+    .player-hud-exp-row {
+        flex: 1 1 auto;
+        min-width: 0;
+        gap: 4px;
+    }
+
+    .player-hud-vitals {
+        flex: 0 0 auto;
+        flex-direction: row;
+        gap: 5px;
+    }
+
+    .player-hud-vital-label {
+        display: none;
+    }
+
+    .player-hud-vital-numbers {
+        min-width: 0;
+        font-size: 8.5px;
+    }
+
+    .player-hud-exp-numbers {
+        font-size: 8.5px;
+    }
+
+    .player-hud-bar-hp,
+    .player-hud-bar-mp {
+        flex: 0 0 30px;
+        width: 30px;
+    }
+
+    .player-hud-levelup {
+        z-index: 10060;
+    }
+
+    .player-hud-header {
+        margin-bottom: 3px;
+    }
+
+    .player-hud-level {
+        font-size: 13px;
+    }
+
+    .player-hud-exp-row {
+        margin-bottom: 4px;
+    }
+
+    .player-hud-bar {
+        height: 6px;
+    }
+
+    .player-hud-bar-exp {
+        height: 5px;
+    }
+
+    .player-hud-vitals {
+        gap: 3px;
+    }
+
+    .player-hud-levelup {
+        top: 6%;
+        padding: 4px 12px;
+    }
+
+    .player-hud-levelup-title {
+        font-size: 15px;
+    }
+}

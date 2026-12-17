@@ -1129,7 +1129,8 @@ public sealed class GameWorld : IWorkerWorld {
                     attackSpeedMsReq,
                     attackRecoveryMsOverride,
                     chaseMaxDistanceCellsOverride,
-                    attackRangeCellsOverride)) {
+                    attackRangeCellsOverride,
+                    experienceOverride: 0)) {
                 Console.WriteLine($"[GameWorld:{id}] Summon failed to place monster at ({spawnX},{spawnY}) for player '{player.PlayerId}'.");
                 break;
             }
@@ -1440,7 +1441,9 @@ public sealed class GameWorld : IWorkerWorld {
         int? attackSpeedMsOverride,
         int? attackRecoveryMsOverride = null,
         int? chaseMaxDistanceCellsOverride = null,
-        int? attackRangeCellsOverride = null) {
+        int? attackRangeCellsOverride = null,
+        /// <summary>Overrides the catalog experience reward; GM summons pass 0 so a summoned monster never pays out.</summary>
+        int? experienceOverride = null) {
         if (!occupancyTracker.IsFreeAndNotTeleportCell(spawnX, spawnY)) {
             return false;
         }
@@ -1495,7 +1498,8 @@ public sealed class GameWorld : IWorkerWorld {
             corpseDecayMs,
             template.Id,
             initialFacingDirection,
-            template.Spells ?? Array.Empty<MonsterSpellEntry>());
+            template.Spells ?? Array.Empty<MonsterSpellEntry>(),
+            experienceOverride ?? template.Exp ?? settings.MonsterDefaults.Exp);
         occupancyTracker.SetOccupied(spawnX, spawnY);
         monstersByMonsterId[monster.MonsterId] = monster;
         monsterSpatialGrid.Add(monster, spawnX, spawnY);

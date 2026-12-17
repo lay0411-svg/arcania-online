@@ -44,6 +44,12 @@ public static class CharacterDefaults {
             AttackMode: true,
             RunMode: true,
             AllowDashAttack: true,
-            CharacterName: characterName);
+            CharacterName: characterName,
+            // Phase 2-1 growth: a new character is level 1 with no experience, and its attack comes from the level
+            // (DamageOverride 0 = derive from level). Damage keeps the historical 100 so an older reader sees the same
+            // value, but the server ignores it while the override is 0.
+            Level: 1,
+            Exp: 0,
+            DamageOverride: 0);
     }
 }

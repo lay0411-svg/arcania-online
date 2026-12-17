@@ -26,7 +26,8 @@ internal sealed class TestWorld : IDisposable {
         ServerTestData? data = null,
         string worldId = "test-world",
         string map = "aresden",
-        IReadOnlyList<GameWorldTeleportSet>? teleportLocs = null) {
+        IReadOnlyList<GameWorldTeleportSet>? teleportLocs = null,
+        IReadOnlyList<GameWorldDwellAreaConfig>? dwellAreas = null) {
         this.data = data ?? ServerTestData.Instance;
         Occupancy = this.data.CreateOccupancy(map);
         worker = new WorldWorker("test-worker", TimeSpan.FromMilliseconds(20));
@@ -41,6 +42,7 @@ internal sealed class TestWorld : IDisposable {
             this.data.SpellsById,
             this.data.ItemsById,
             this.data.NpcsById,
+            dwellAreas,
             teleportLocs: teleportLocs);
         Arena.AttachToWorker(worker);
     }
@@ -66,15 +68,19 @@ internal sealed class TestWorld : IDisposable {
         }
     }
 
-    /// <summary>Joins a player and returns its session handle.</summary>
-    public TestSession JoinPlayer(string characterName = "Tester", bool isGm = false, Guid? sessionId = null) {
+    /// <summary>Joins a player and returns its session handle. Pass <paramref name="persistedState"/> to simulate a stored character being loaded.</summary>
+    public TestSession JoinPlayer(
+        string characterName = "Tester",
+        bool isGm = false,
+        Guid? sessionId = null,
+        PlayerPersistenceState? persistedState = null) {
         var session = new TestSession(sessionId ?? Guid.NewGuid(), characterName, isGm);
         Arena.EnqueueAsync(new PlayerConnectedMessage(
                 session.SessionId,
                 session.Capture,
                 session.RequestDisconnect,
                 session.RequestWorldChange,
-                PersistedState: null,
+                PersistedState: persistedState,
                 characterName,
                 session.InterruptLogoutDueToCombat,
                 isGm))
@@ -335,6 +341,9 @@ internal sealed class TestSession {
             ServerMessage.PayloadOneofCase.PlayerMovementStateChanged => message.PlayerMovementStateChanged as T,
             ServerMessage.PayloadOneofCase.SpellCastStarted => message.SpellCastStarted as T,
             ServerMessage.PayloadOneofCase.SpellCastCancelled => message.SpellCastCancelled as T,
+            ServerMessage.PayloadOneofCase.PlayerProgress => message.PlayerProgress as T,
+            ServerMessage.PayloadOneofCase.ExpGained => message.ExpGained as T,
+            ServerMessage.PayloadOneofCase.LevelUp => message.LevelUp as T,
             _ => null,
         };
     }

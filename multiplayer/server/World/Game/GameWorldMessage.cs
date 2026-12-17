@@ -55,7 +55,20 @@ public sealed record PlayerPersistenceState(
     int? FacingDirection = null,
     PersistedInventoryItem[]? BagItems = null,
     PersistedEquippedInventoryItem[]? EquippedItems = null,
-    string CharacterName = "");
+    string CharacterName = "",
+    /// <summary>Character level (1..max). Absent in saves written before Phase 2-1, which load as level 1.</summary>
+    int? Level = null,
+    /// <summary>Experience toward the next level; 0 at max level. Absent in saves written before Phase 2-1.</summary>
+    int? Exp = null,
+    /// <summary>Saved current HP; absent (legacy save) means "spawn at full HP".</summary>
+    int? Hp = null,
+    /// <summary>Saved current MP; absent (legacy save) means "spawn at full MP".</summary>
+    int? Mp = null,
+    /// <summary>
+    /// Attack override: <c>0</c> (or absent with a legacy <see cref="Damage"/> of 100) means "derive attack from level";
+    /// a positive value is a GM-set fixed attack kept for compatibility.
+    /// </summary>
+    int? DamageOverride = null);
 
 /// <summary>State carried across worlds during a transfer: session identity plus the player settings snapshot to reapply in the target world.</summary>
 public sealed record TransferredPlayerState(Guid SessionId, PlayerPersistenceState State);

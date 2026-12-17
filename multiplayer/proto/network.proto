@@ -498,6 +498,10 @@ message ServerMessage {
     LogoutCancelled logout_cancelled = 63;
     // Answer to SaveCharacterRequest (Phase 1-4).
     SaveCharacterAck save_character_ack = 64;
+    // Phase 2-1 character growth: snapshot, per-kill experience and level-up notice.
+    PlayerProgress player_progress = 65;
+    ExpGained exp_gained = 66;
+    LevelUp level_up = 67;
   }
 }
 
@@ -646,6 +650,17 @@ message InitialState {
   int32 hair_style_index = 25;
   int32 underwear_color_index = 26;
   repeated NpcDirectoryEntry npc_directory = 27;
+  // Character growth snapshot (Phase 2-1). Level, experience and every derived stat are server-decided.
+  int32 level = 28;
+  // Experience toward the next level.
+  int32 exp = 29;
+  // Experience needed to reach the next level; 0 means the character is at max level.
+  int32 exp_next = 30;
+  int32 mp = 31;
+  int32 max_mp = 32;
+  // Defense points: one per five levels; each point reduces incoming damage by 2% (capped at 60%).
+  int32 defense = 33;
+  int32 damage_reduction_percent = 34;
 }
 
 message ItemAddedToBag {
@@ -752,6 +767,40 @@ message PlayerResurrected {
 message HpUpdated {
   int32 hp = 1;
   int32 max_hp = 2;
+  int32 mp = 3;
+  int32 max_mp = 4;
+}
+
+// Full growth snapshot for the receiving player; the HUD trusts this (and InitialState) rather than its own maths.
+message PlayerProgress {
+  int32 level = 1;
+  int32 exp = 2;
+  // Experience needed for the next level; 0 at max level.
+  int32 exp_next = 3;
+  int32 hp = 4;
+  int32 max_hp = 5;
+  int32 mp = 6;
+  int32 max_mp = 7;
+  int32 attack = 8;
+  int32 defense = 9;
+  int32 damage_reduction_percent = 10;
+}
+
+// Experience awarded for one monster kill.
+message ExpGained {
+  int32 amount = 1;
+  int32 exp = 2;
+  int32 exp_next = 3;
+}
+
+// Sent once per level reached (a single kill can cross several).
+message LevelUp {
+  int32 level = 1;
+  int32 max_hp = 2;
+  int32 max_mp = 3;
+  int32 attack = 4;
+  int32 defense = 5;
+  int32 damage_reduction_percent = 6;
 }
 
 message PlayerAttackedMonster {

@@ -516,6 +516,10 @@ public static class Combat {
             return;
         }
 
+        // A ground effect keeps the caster id it was created with, so the kill is credited to the player who cast it even
+        // if that player has walked away.
+        targetMonster.RecordPlayerDamageCredit(attackerPlayerId);
+
         var attackStunDurationMs = 0;
         var attackerPosX = targetMonster.PosX;
         var attackerPosY = targetMonster.PosY;
@@ -694,6 +698,7 @@ public static class Combat {
     }
 
     private static void ApplyPlayerAttackToMonster(GameWorldRef wr, GameWorldPlayer attacker, GameWorldMonster targetMonster, AttackType attackType) {
+        targetMonster.RecordPlayerDamageCredit(attacker.PlayerId);
         if (!TryResolveMonsterAttack(
                 wr,
                 targetMonster,

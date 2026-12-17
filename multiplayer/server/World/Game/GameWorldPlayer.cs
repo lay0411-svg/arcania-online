@@ -39,6 +39,14 @@ public class GameWorldPlayer : GameWorldActionableEntity {
     private int hp;
     /// <summary>Authoritative max HP for this session; sent in <see cref="Mmorpg.Network.InitialState"/> and <see cref="Mmorpg.Network.HpUpdated"/>.</summary>
     private int maxHp;
+    /// <summary>Authoritative current MP (Phase 2-1: stored and displayed; spells do not spend MP yet).</summary>
+    private int mp;
+    /// <summary>Authoritative max MP derived from level.</summary>
+    private int maxMp;
+    /// <summary>Character level; every growth stat is derived from it (<see cref="Server.Leveling.LevelRules"/>).</summary>
+    private int level = 1;
+    /// <summary>Experience toward the next level, never negative and capped at the next level's requirement.</summary>
+    private int experience;
     private int movementSpeedMs = 220;
     /// <summary>Unix ms of the last accepted movement request for delta-based speed checks.</summary>
     private long lastMovementRequestMs;
@@ -64,8 +72,8 @@ public class GameWorldPlayer : GameWorldActionableEntity {
     private int attackStunDurationMs = 500;
     /// <summary>Chebyshev cells: authoritative melee reach vs monsters (sent in <see cref="Mmorpg.Network.InitialState"/>).</summary>
     private int attackRangeCells = 3;
-    /// <summary>Authoritative melee damage vs monsters.</summary>
-    private int damage = 100;
+    /// <summary>Authoritative melee damage vs monsters: a GM override when set, otherwise the level's attack.</summary>
+    private int damageOverride;
     /// <summary>Base time between melee attempts in ms; lag-compensation delay uses half this value.</summary>
     private int attackSpeedMs = 600;
     /// <summary>Full spell cast bar duration in ms; sent in <see cref="Mmorpg.Network.InitialState"/>; server clamps 200–2000.</summary>
@@ -105,6 +113,22 @@ public class GameWorldPlayer : GameWorldActionableEntity {
 
     public int Hp => hp;
     public int MaxHp => maxHp;
+    /// <summary>Authoritative current MP.</summary>
+    public int Mp => mp;
+    /// <summary>Authoritative max MP for the current level.</summary>
+    public int MaxMp => maxMp;
+    /// <summary>Authoritative character level (server-decided, never taken from a client packet).</summary>
+    public int Level => level;
+    /// <summary>Experience accumulated toward the next level.</summary>
+    public int Experience => experience;
+    /// <summary>Experience still needed to reach the next level; 0 at max level.</summary>
+    public int ExperienceToNextLevel => Server.Leveling.LevelRules.ExpToNext(level);
+    /// <summary>Defense points for the current level (1 per 5 levels).</summary>
+    public int Defense => Server.Leveling.LevelRules.DefensePoints(level);
+    /// <summary>Incoming damage reduction percent for the current level.</summary>
+    public int DamageReductionPercent => Server.Leveling.LevelRules.DamageReductionPercent(level);
+    /// <summary>True when the character cannot gain another level.</summary>
+    public bool IsMaxLevel => level >= Server.Leveling.LevelRules.MaxLevel;
     /// <summary>True when <see cref="hp"/> is below 1 (lethal threshold).</summary>
     public bool IsDead => hp < 1;
     public bool Disconnected { get; private set; }
@@ -138,8 +162,8 @@ public class GameWorldPlayer : GameWorldActionableEntity {
     /// <summary>Chebyshev cells: authoritative melee reach vs monsters (sent in <see cref="Mmorpg.Network.InitialState"/>).</summary>
     public int AttackRange => attackRangeCells;
 
-    /// <summary>Authoritative melee damage vs monsters until per-player stats exist.</summary>
-    public int Damage => damage;
+    /// <summary>Authoritative melee damage vs monsters: the GM override when one is set, otherwise the level's attack.</summary>
+    public int Damage => damageOverride > 0 ? damageOverride : Server.Leveling.LevelRules.Attack(level);
 
     /// <summary>Effective time between melee attempts in ms (base + temporary-effect modifiers).</summary>
     public int AttackSpeedMs =>
@@ -295,9 +319,9 @@ public class GameWorldPlayer : GameWorldActionableEntity {
         attackRangeCells = Math.Clamp(cells, 1, 20);
     }
 
-    /// <summary>Updates melee damage vs monsters from the client UI when sync is enabled; clamps to 1–1000.</summary>
+    /// <summary>Updates melee damage vs monsters when a GM sets it; clamps to 0–1000 where 0 means "derive from level".</summary>
     public void SetAttackDamage(int value) {
-        damage = Math.Clamp(value, 1, 1000);
+        damageOverride = Math.Clamp(value, 0, 1000);
     }
 
     /// <summary>Updates spell cast duration from the client UI when sync is enabled; clamps to 200–2000 ms.</summary>
@@ -371,8 +395,12 @@ public class GameWorldPlayer : GameWorldActionableEntity {
 
     public void SetInitialState(int x, int y) {
         SetGridPosition(x, y);
-        hp = 1000;
-        maxHp = 1000;
+        level = 1;
+        experience = 0;
+        maxHp = Server.Leveling.LevelRules.MaxHp(level);
+        hp = maxHp;
+        maxMp = Server.Leveling.LevelRules.MaxMp(level);
+        mp = maxMp;
     }
 
     /// <summary>Applies persisted player-configurable settings after spawn creation while keeping clamp logic centralized in the existing setters.</summary>
@@ -382,7 +410,7 @@ public class GameWorldPlayer : GameWorldActionableEntity {
         SetCastSpeedMs(state.CastSpeedMs);
         SetAttackSpeedMs(state.AttackSpeedMs);
         SetAttackRangeCells(state.AttackRange);
-        SetAttackDamage(state.Damage);
+        ApplyGrowthState(state);
         SetAttackStunDurationMs(state.StunDuration);
         SetAttackMode(state.AttackMode);
         SetRunningMode(state.RunMode);
@@ -412,7 +440,7 @@ public class GameWorldPlayer : GameWorldActionableEntity {
             castSpeedMs,
             attackSpeedMs,
             attackRangeCells,
-            damage,
+            Damage,
             attackStunDurationMs,
             attackType,
             attackMode,
@@ -425,7 +453,77 @@ public class GameWorldPlayer : GameWorldActionableEntity {
             FacingDirection,
             inventoryManager.CreatePersistedBagItems(),
             inventoryManager.CreatePersistedEquippedItems(),
-            characterName);
+            characterName,
+            Level: level,
+            Exp: experience,
+            Hp: hp,
+            Mp: mp,
+            DamageOverride: damageOverride);
+    }
+
+    /// <summary>
+    /// Applies the stored growth state: level, experience, current HP/MP and the attack override. Values are clamped to
+    /// the range the level allows, so a hand-edited or corrupted save cannot grant stats the server did not decide.
+    /// </summary>
+    private void ApplyGrowthState(PlayerPersistenceState state) {
+        level = Server.Leveling.LevelRules.ClampLevel(state.Level ?? 1);
+        maxHp = Server.Leveling.LevelRules.MaxHp(level);
+        maxMp = Server.Leveling.LevelRules.MaxMp(level);
+        experience = Math.Clamp(state.Exp ?? 0, 0, Server.Leveling.LevelRules.MaxExperienceAt(level));
+        hp = Math.Clamp(state.Hp ?? maxHp, 0, maxHp);
+        mp = Math.Clamp(state.Mp ?? maxMp, 0, maxMp);
+        damageOverride = ResolveAttackOverride(state);
+    }
+
+    /// <summary>
+    /// Reads the attack override out of a stored state. A save written before Phase 2-1 has no <c>DamageOverride</c>; its
+    /// <c>Damage</c> was the fixed 100 every character had (so it becomes "derive from level"), while any other value can
+    /// only have come from a GM slider and is kept as an override.
+    /// </summary>
+    private static int ResolveAttackOverride(PlayerPersistenceState state) {
+        if (state.DamageOverride is int stored) {
+            return Math.Clamp(stored, 0, 1000);
+        }
+
+        return state.Damage == Server.Leveling.LevelRules.BaseAttack || state.Damage <= 0
+            ? 0
+            : Math.Clamp(state.Damage, 1, 1000);
+    }
+
+    /// <summary>
+    /// Adds experience and applies every level-up it earns (a single area kill can cross more than one level). Each
+    /// level-up raises max HP/MP by the growth step, carries the increase into current HP/MP and adds the configured
+    /// extra heal; at max level experience stops at the level's cap instead of overflowing.
+    /// </summary>
+    /// <returns>The levels reached, in order; empty when no level-up happened.</returns>
+    public IReadOnlyList<int> AddExperience(int amount) {
+        if (amount <= 0) {
+            return Array.Empty<int>();
+        }
+
+        experience = (int)Math.Min(int.MaxValue, (long)experience + amount);
+        var reached = new List<int>();
+        while (level < Server.Leveling.LevelRules.MaxLevel && experience >= Server.Leveling.LevelRules.ExpToNext(level)) {
+            experience -= Server.Leveling.LevelRules.ExpToNext(level);
+            ApplyLevelUp();
+            reached.Add(level);
+        }
+
+        experience = Math.Min(experience, Server.Leveling.LevelRules.MaxExperienceAt(level));
+        return reached;
+    }
+
+    /// <summary>Raises the level by one and moves HP/MP up by the growth step plus the level-up bonus heal.</summary>
+    private void ApplyLevelUp() {
+        var previousMaxHp = maxHp;
+        var previousMaxMp = maxMp;
+        level++;
+        maxHp = Server.Leveling.LevelRules.MaxHp(level);
+        maxMp = Server.Leveling.LevelRules.MaxMp(level);
+        var hpGain = (maxHp - previousMaxHp) + maxHp * Server.Leveling.LevelRules.LevelUpBonusHealPercent / 100;
+        var mpGain = (maxMp - previousMaxMp) + maxMp * Server.Leveling.LevelRules.LevelUpBonusHealPercent / 100;
+        hp = Math.Min(maxHp, hp + hpGain);
+        mp = Math.Min(maxMp, mp + mpGain);
     }
 
     /// <summary>Sets the display name from authenticate or loaded persistence.</summary>
@@ -447,9 +545,10 @@ public class GameWorldPlayer : GameWorldActionableEntity {
         interruptLogoutDueToCombat();
     }
 
-    /// <summary>Restores HP to max after resurrection; clears dead state.</summary>
+    /// <summary>Restores HP and MP to max after resurrection; clears dead state.</summary>
     public void ApplyResurrection() {
         hp = maxHp;
+        mp = maxMp;
     }
 
     public void SetPosition(int x, int y) {

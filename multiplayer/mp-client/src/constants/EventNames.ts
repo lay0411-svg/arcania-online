@@ -120,8 +120,16 @@ export const MONSTER_ATTACKED_RECEIVED = 'monster-attacked-received';
 export const MONSTER_ATTACKED_MONSTER_RECEIVED = 'monster-attacked-monster-received';
 /** Server monster damage on a player (viewers + victim). Payload: PlayerReceiveDamageEventData */
 export const PLAYER_RECEIVE_DAMAGE_RECEIVED = 'player-receive-damage-received';
-/** Self player only: authoritative HP/max after monster hit. Payload: { hp: number; maxHp: number } */
+/** Self player only: authoritative HP/max after monster hit. Payload: { hp: number; maxHp: number; mp: number; maxMp: number } */
 export const HP_UPDATED_RECEIVED = 'hp-updated-received';
+/** Self player only: full character growth snapshot (server-decided). Payload: PlayerProgressEventData */
+export const PLAYER_PROGRESS_RECEIVED = 'player-progress-received';
+/** Self player only: experience awarded for one monster kill. Payload: ExpGainedEventData */
+export const EXP_GAINED_RECEIVED = 'exp-gained-received';
+/** Self player only: the character reached a new level (one message per level). Payload: LevelUpEventData */
+export const LEVEL_UP_RECEIVED = 'level-up-received';
+/** The session ended: clear the character HUD so the next login never shows the previous character. No payload. */
+export const PLAYER_HUD_RESET = 'player-hud-reset';
 /** Server: a player died (viewers + victim). Payload: PlayerDiedEventData */
 export const PLAYER_DIED_RECEIVED = 'player-died-received';
 /** Server: a player resurrected (viewers + subject). Payload: PlayerResurrectedEventData */

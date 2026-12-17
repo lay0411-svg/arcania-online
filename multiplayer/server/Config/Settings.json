@@ -54,7 +54,12 @@
     "maxIdleTime": 5000,
     "hp": 100,
     "corpseDecayTime": 3000,
-    "respawnTime": 3000
+    "respawnTime": 3000,
+    "exp": 0
+  },
+  "leveling": {
+    "maxLevel": 50,
+    "expRate": 1.0
   },
   "movementSpeedViolationsChecker": {
     "verbose": false,

@@ -4,92 +4,119 @@
     "name": "Ettin",
     "sprite": "ettin",
     "movementSpeed": 700,
-    "allegiance": 0
+    "allegiance": 0,
+    "exp": 278,
+    "hp": 260,
+    "attackDamageMin": 30,
+    "attackDamageMax": 30
   },
   {
     "id": 1,
     "name": "Slime",
     "sprite": "slm",
-    "movementSpeed": 800
+    "movementSpeed": 800,
+    "exp": 10,
+    "hp": 60,
+    "attackDamageMin": 6,
+    "attackDamageMax": 6
   },
   {
     "id": 2,
     "name": "Ant",
     "sprite": "ant",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 30
   },
   {
     "id": 3,
     "name": "Snake",
     "sprite": "amp",
-    "movementSpeed": 700
+    "movementSpeed": 700,
+    "exp": 250
   },
   {
     "id": 4,
     "name": "Armored Battle Steed",
     "sprite": "abs",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 0
   },
   {
     "id": 5,
     "name": "Dragon",
     "sprite": "barlog",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 2000
   },
   {
     "id": 6,
     "name": "Bunny",
     "sprite": "bunny",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 30
   },
   {
     "id": 7,
     "name": "Beholder",
     "sprite": "beholder",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 900
   },
   {
     "id": 8,
     "name": "Battle Golem",
     "sprite": "bg",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 900
   },
   {
     "id": 9,
     "name": "Cannibal Plant",
     "sprite": "canplant",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 30
   },
   {
     "id": 10,
     "name": "Cat",
     "sprite": "cat",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 30
   },
   {
     "id": 11,
     "name": "Centaurus",
     "sprite": "centaurus",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 250
   },
   {
     "id": 12,
     "name": "Clay Golem",
     "sprite": "cla",
     "movementSpeed": 700,
-    "attackType": 3
+    "attackType": 3,
+    "exp": 1020,
+    "hp": 1400,
+    "attackDamageMin": 80,
+    "attackDamageMax": 80
   },
   {
     "id": 13,
     "name": "Claw Turtle",
     "sprite": "clawturtle",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 30
   },
   {
     "id": 14,
     "name": "Cyclops",
     "sprite": "cyc",
-    "movementSpeed": 600
+    "movementSpeed": 600,
+    "exp": 398,
+    "hp": 650,
+    "attackDamageMin": 44,
+    "attackDamageMax": 44
   },
   {
     "id": 15,
@@ -107,74 +134,86 @@
     "maxIdleTime": 5000,
     "attackType": 2,
     "attackStunDuration": 500,
-    "rangedAttack": true
+    "rangedAttack": true,
+    "exp": 250
   },
   {
     "id": 16,
     "name": "Elf Master",
     "sprite": "elfmaster",
     "movementSpeed": 220,
-    "rangedAttack": true
+    "rangedAttack": true,
+    "exp": 250
   },
   {
     "id": 17,
     "name": "Dark Shadow Knight",
     "sprite": "darkknight",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 900
   },
   {
     "id": 18,
     "name": "Demon",
     "sprite": "demon",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 2000
   },
   {
     "id": 19,
     "name": "Detector",
     "sprite": "detector",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 0
   },
   {
     "id": 20,
     "name": "Frost",
     "sprite": "frost",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 900
   },
   {
     "id": 21,
     "name": "Gargoyle",
     "sprite": "gagoyle",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 900
   },
   {
     "id": 22,
     "name": "God's Hand Knight",
     "sprite": "ghk",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 900
   },
   {
     "id": 23,
     "name": "God's Hand Knight on Armored Battle Steed",
     "sprite": "ghkabs",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 0
   },
   {
     "id": 24,
     "name": "Giant Cray Fish",
     "sprite": "giantcrayfish",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 30
   },
   {
     "id": 25,
     "name": "Giant Frog",
     "sprite": "giantfrog",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 30
   },
   {
     "id": 26,
     "name": "Giant Lizard",
     "sprite": "giantlizard",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 30
   },
   {
     "id": 27,
@@ -192,7 +231,8 @@
     "maxIdleTime": 5000,
     "attackType": 1,
     "attackStunDuration": 200,
-    "hp": 30
+    "hp": 30,
+    "exp": 30
   },
   {
     "id": 28,
@@ -203,26 +243,29 @@
     "chaseMaxDistance": 8,
     "attackRange": 1,
     "attackSpeed": 700,
-    "attackDamageMin": 100,
-    "attackDamageMax": 200,
     "attackRecoveryTime": 700,
     "minIdleTime": 3000,
     "maxIdleTime": 5000,
     "attackType": 3,
     "attackStunDuration": 200,
-    "hp": 30
+    "exp": 1207,
+    "hp": 1500,
+    "attackDamageMin": 85,
+    "attackDamageMax": 85
   },
   {
     "id": 29,
     "name": "Arrow Guard Tower",
     "sprite": "gt-arrow",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 0
   },
   {
     "id": 30,
     "name": "Cannon Guard Tower",
     "sprite": "gt-cannon",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 0
   },
   {
     "id": 31,
@@ -246,55 +289,67 @@
         "spellId": 6,
         "castProbability": 0.5
       }
-    ]
+    ],
+    "exp": 900
   },
   {
     "id": 32,
     "name": "Hellhound",
     "sprite": "helb",
-    "movementSpeed": 500
+    "movementSpeed": 500,
+    "exp": 336,
+    "hp": 500,
+    "attackDamageMin": 32,
+    "attackDamageMax": 32
   },
   {
     "id": 33,
     "name": "Hellclaw",
     "sprite": "hellclaw",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 250
   },
   {
     "id": 34,
     "name": "Ice Golem",
     "sprite": "icegolem",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 900
   },
   {
     "id": 35,
     "name": "Light War Beetle",
     "sprite": "lwb",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 250
   },
   {
     "id": 36,
     "name": "Master Mage Orc",
     "sprite": "mastermageorc",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 900
   },
   {
     "id": 37,
     "name": "Minotaur",
     "sprite": "minotaurs",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 250
   },
   {
     "id": 38,
     "name": "Mountain Giant",
     "sprite": "mtgiant",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 900
   },
   {
     "id": 39,
     "name": "Nizie",
     "sprite": "nizie",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 900
   },
   {
     "id": 40,
@@ -306,73 +361,100 @@
         "spellId": 1,
         "castProbability": 0.2
       }
-    ]
+    ],
+    "exp": 176,
+    "hp": 340,
+    "attackDamageMin": 22,
+    "attackDamageMax": 22
   },
   {
     "id": 41,
     "name": "Dire Boar",
     "sprite": "direboar",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 250
   },
   {
     "id": 42,
     "name": "Dummy",
     "sprite": "dummy",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 0
   },
   {
     "id": 43,
     "name": "Fire Wyvern",
     "sprite": "firewyvern",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 2000
   },
   {
     "id": 44,
     "name": "Wyvern",
     "sprite": "wyvern",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 2000
   },
   {
     "id": 45,
     "name": "Ugly Wyvern",
     "sprite": "uglywyvern",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 2000
   },
   {
     "id": 46,
     "name": "Lich",
     "sprite": "liche",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 900
   },
   {
     "id": 47,
     "name": "Ogre",
     "sprite": "orge",
-    "movementSpeed": 700
+    "movementSpeed": 700,
+    "exp": 606,
+    "hp": 680,
+    "attackDamageMin": 46,
+    "attackDamageMax": 46
   },
   {
     "id": 48,
     "name": "Rudolph",
     "sprite": "rudolph",
-    "movementSpeed": 1000
+    "movementSpeed": 1000,
+    "exp": 844,
+    "hp": 1200,
+    "attackDamageMin": 70,
+    "attackDamageMax": 70
   },
   {
     "id": 49,
     "name": "Scarecrow",
     "sprite": "scarecrow",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 0
   },
   {
     "id": 50,
     "name": "Scorpion",
     "sprite": "scp",
-    "movementSpeed": 600
+    "movementSpeed": 600,
+    "exp": 58,
+    "hp": 190,
+    "attackDamageMin": 12,
+    "attackDamageMax": 12
   },
   {
     "id": 51,
     "name": "Skeleton",
     "sprite": "ske",
-    "movementSpeed": 600
+    "movementSpeed": 600,
+    "exp": 92,
+    "hp": 200,
+    "attackDamageMin": 12,
+    "attackDamageMax": 12
   },
   {
     "id": 52,
@@ -411,66 +493,80 @@
         "spellId": 22,
         "castProbability": 1
       }
-    ]
+    ],
+    "exp": 900
   },
   {
     "id": 53,
     "name": "Stalker",
     "sprite": "stalker",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 250
   },
   {
     "id": 54,
     "name": "Tentocle",
     "sprite": "tentocle",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 250
   },
   {
     "id": 55,
     "name": "Tigerworm",
     "sprite": "tigerworm",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 250
   },
   {
     "id": 56,
     "name": "Temple Knight",
     "sprite": "tk",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 900
   },
   {
     "id": 57,
     "name": "Ancient Temple Knight",
     "sprite": "tpknight",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 900
   },
   {
     "id": 58,
     "name": "Troll",
     "sprite": "troll",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 250
   },
   {
     "id": 59,
     "name": "Unicorn",
     "sprite": "unicorn",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 900
   },
   {
     "id": 60,
     "name": "Werewolf",
     "sprite": "werewolf",
-    "movementSpeed": 700
+    "movementSpeed": 700,
+    "exp": 533,
+    "hp": 600,
+    "attackDamageMin": 40,
+    "attackDamageMax": 40
   },
   {
     "id": 61,
     "name": "Zombie",
     "sprite": "zom",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 30
   },
   {
     "id": 62,
     "name": "Abaddon (incomplete)",
     "sprite": "yspro",
-    "movementSpeed": 220
+    "movementSpeed": 220,
+    "exp": 2000
   }
 ]

@@ -177,6 +177,10 @@ public static class MonsterVisibility {
     }
 
     /// <summary>Sends <see cref="MonsterDied"/> to every connected player whose view includes <paramref name="monster"/>.</summary>
+    /// <remarks>
+    /// This is the single death fan-out and therefore the single place kill experience is granted
+    /// (<see cref="Progression.AwardKillExperience"/>); the hit path reports the transition to 0 HP only once.
+    /// </remarks>
     public static void BroadcastMonsterDied(GameWorldRef wr, GameWorldMonster monster) {
         ArgumentNullException.ThrowIfNull(monster);
 
@@ -186,6 +190,8 @@ public static class MonsterVisibility {
         foreach (var recipient in wr.PlayerSpatialGrid.GetNearbyPlayers(monster.PosX, monster.PosY, excludeDisconnected: true)) {
             NetworkManager.SendToPlayer(recipient, message);
         }
+
+        Progression.AwardKillExperience(wr, monster);
     }
 
     /// <summary>Sends <see cref="PlayerReceiveDamage"/> to every connected player whose view includes <paramref name="targetPlayerId"/>'s cell.</summary>
@@ -202,6 +208,7 @@ public static class MonsterVisibility {
         int destY = -1,
         int? knockbackFromX = null,
         int? knockbackFromY = null) {
+        damage = ResolveIncomingDamage(wr, targetPlayerId, damage);
         var combatMessage = NetworkManager.CreatePlayerReceiveDamage(
             targetPlayerId,
             damage,
@@ -240,6 +247,7 @@ public static class MonsterVisibility {
         int destY = -1,
         int? knockbackFromX = null,
         int? knockbackFromY = null) {
+        damage = ResolveIncomingDamage(wr, targetPlayerId, damage);
         var combatMessage = NetworkManager.CreatePlayerTakeDamage(
             targetPlayerId,
             damage,
@@ -301,10 +309,24 @@ public static class MonsterVisibility {
             NetworkManager.SendToPlayer(recipient, combatDamageMessage);
         }
 
-        NetworkManager.SendToPlayer(target, NetworkManager.CreateHpUpdated(target.Hp, target.MaxHp));
+        NetworkManager.SendToPlayer(target, NetworkManager.CreateHpUpdated(target.Hp, target.MaxHp, target.Mp, target.MaxMp));
         if (target.IsDead) {
             wr.World.HandlePlayerDeath(wr, target);
         }
+    }
+
+    /// <summary>
+    /// Applies the target's level-based damage reduction to an incoming hit, so monster melee, monster spells, player
+    /// attacks and ground effects all obey one rule and the damage number the client sees equals the HP actually lost.
+    /// </summary>
+    private static int ResolveIncomingDamage(GameWorldRef wr, long targetPlayerId, int damage) {
+        if (damage <= 0) {
+            return 0;
+        }
+
+        return wr.World.TryGetConnectedPlayerById(targetPlayerId, out var target)
+            ? Server.Leveling.LevelRules.ApplyIncomingDamageReduction(damage, target.Level)
+            : damage;
     }
 
     /// <summary>Notifies connected players near the spawn cell and records mutual visibility.</summary>

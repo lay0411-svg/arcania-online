@@ -503,6 +503,40 @@ export interface PlayerResurrectedEventData {
     maxHp: number;
 }
 
+/** Server-decided character growth snapshot for the local player (Phase 2-1). */
+export interface PlayerProgressEventData {
+    level: number;
+    /** Experience toward the next level. */
+    exp: number;
+    /** Experience needed for the next level; 0 at max level. */
+    expNext: number;
+    hp: number;
+    maxHp: number;
+    mp: number;
+    maxMp: number;
+    attack: number;
+    /** Defense points; each point is 2% incoming damage reduction (capped at 60%). */
+    defense: number;
+    damageReductionPercent: number;
+}
+
+/** Experience awarded to the local player for one monster kill. */
+export interface ExpGainedEventData {
+    amount: number;
+    exp: number;
+    expNext: number;
+}
+
+/** The local player reached a new level, with the stats that level grants. */
+export interface LevelUpEventData {
+    level: number;
+    maxHp: number;
+    maxMp: number;
+    attack: number;
+    defense: number;
+    damageReductionPercent: number;
+}
+
 /** Server sync for another player's attack (melee or bow). */
 export interface PlayerAttackedMonsterEventData {
     playerId: string;

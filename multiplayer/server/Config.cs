@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Mmorpg.Network;
+using Server.Leveling;
 using Server.Utils;
 
 namespace Server;
@@ -25,6 +26,10 @@ public static class Config {
 
     public static Task<MonsterConfig[]> LoadMonstersConfig() =>
         LoadJsonAsync<MonsterConfig[]>("Monsters.json", "monsters");
+
+    /// <summary>Reads <c>Config/Levels.json</c>, the fixed level-by-level experience table (Phase 2-1).</summary>
+    public static Task<LevelTableConfig> LoadLevelsConfig() =>
+        LoadJsonAsync<LevelTableConfig>("Levels.json", "levels");
 
     public static Task<SpellConfig[]> LoadSpellsConfig() =>
         LoadJsonAsync<SpellConfig[]>("Spells.json", "spells");
@@ -138,6 +143,9 @@ public static class Config {
             }
             if (m.RespawnTime is int rt && rt < 0) {
                 throw new InvalidOperationException($"Monsters.json entry at index {i} has negative respawnTime ({rt}).");
+            }
+            if (m.Exp is int exp && exp < 0) {
+                throw new InvalidOperationException($"Monsters.json entry at index {i} has negative exp ({exp}).");
             }
             if (m.Spells is { Length: > 0 } spellList) {
                 for (var s = 0; s < spellList.Length; s++) {
@@ -653,6 +661,17 @@ public static class Config {
         if (md.RespawnTime <= 0) {
             throw new ArgumentOutOfRangeException(nameof(md.RespawnTime), "Default monster respawn time must be greater than zero.");
         }
+        if (md.Exp < 0) {
+            throw new ArgumentOutOfRangeException(nameof(md.Exp), "Default monster experience must be zero or greater.");
+        }
+        if (settings.Leveling is { } leveling) {
+            if (leveling.MaxLevel < 1) {
+                throw new ArgumentOutOfRangeException(nameof(leveling.MaxLevel), "Leveling max level must be at least 1.");
+            }
+            if (!double.IsFinite(leveling.ExpRate) || leveling.ExpRate <= 0) {
+                throw new ArgumentOutOfRangeException(nameof(leveling.ExpRate), "Leveling experience rate must be a positive number.");
+            }
+        }
         if (tm.PlayerPickupAnimationTime <= 0) {
             throw new ArgumentOutOfRangeException(nameof(tm.PlayerPickupAnimationTime), "Player pickup animation time must be greater than zero.");
         }
@@ -805,7 +824,9 @@ public record MonsterConfig(
     /// <summary>Delay in ms before a dwell-spawned monster respawns after corpse removal when omitted; uses <c>monsterDefaults.respawnTime</c> in <c>Settings.json</c>.</summary>
     int? RespawnTime = null,
     /// <summary>Optional AI spell list; each entry references <c>Spells.json</c> by id (ground-effect spells are rejected at startup).</summary>
-    MonsterSpellEntry[]? Spells = null);
+    MonsterSpellEntry[]? Spells = null,
+    /// <summary>Experience granted to the player credited with the kill when omitted; uses <c>monsterDefaults.exp</c> in <c>Settings.json</c>.</summary>
+    int? Exp = null);
 
 /// <summary>Ranged vs melee for catalog <c>weaponType</c> (JSON and <see cref="Mmorpg.Network.ItemDirectoryEntry"/>).</summary>
 public enum ItemWeaponType {
@@ -1041,7 +1062,17 @@ public record MonsterDefaultsConfig(
     int MaxIdleTime = 5000,
     int Hp = 100,
     int CorpseDecayTime = 3000,
-    int RespawnTime = 3000);
+    int RespawnTime = 3000,
+    /// <summary>Experience when <c>Monsters.json</c> omits <c>exp</c>; 0 means "this monster rewards nothing".</summary>
+    int Exp = 0);
+
+/// <summary>Character growth tuning (Phase 2-1); JSON <c>leveling</c> in <c>Settings.json</c>.</summary>
+/// <remarks><see cref="MaxLevel"/> must match the loaded <c>Levels.json</c> table; <see cref="ExpRate"/> multiplies monster experience (1.0 = designed rate) and exists for development and verification.</remarks>
+public record LevelingConfig(int MaxLevel = LevelRules.DefaultMaxLevel, double ExpRate = 1.0);
+
+/// <summary>Shape of <c>Config/Levels.json</c>: the fixed experience table (Phase 2-1).</summary>
+/// <remarks><see cref="ExpToNext"/> holds one row per level from 1 to <see cref="MaxLevel"/>; the last row is 0 because max level has no next level.</remarks>
+public record LevelTableConfig(int MaxLevel, int[] ExpToNext);
 
 /// <summary>Runtime tuning for networking, visibility, tick rate, spawn, and anti-cheat checks.</summary>
 /// <remarks><see cref="Port"/> and <see cref="BindHost"/> form the HTTP listener address (loopback by default, so a dev server is not exposed to the internet). <see cref="CharsDirectory"/> keeps the development character saves apart from any real player data. <see cref="MonsterDefaults"/> (<see cref="MonsterDefaultsConfig"/>) supplies server-wide monster catalog fallbacks. <see cref="MonsterDefaultsConfig.ChaseMaxDistance"/> when <see langword="null"/> applies no max-follow default for omitted catalog <c>chaseMaxDistance</c>. <see cref="Radius"/> (<see cref="RadiusConfig"/>) defines visibility view radii and camera-bounded spell targets.</remarks>
@@ -1070,6 +1101,8 @@ public record SettingsConfig(
     int MaxConsecutiveOutboundSendFailures = 10,
     /// <summary>Admin (GM) session policy; JSON <c>admin</c> in <c>Settings.json</c>. Absent means no session holds GM authority.</summary>
     AdminConfig? Admin = null,
+    /// <summary>Character growth tuning; JSON <c>leveling</c> in <c>Settings.json</c>. Absent uses the designed defaults (max level 50, rate 1.0).</summary>
+    LevelingConfig? Leveling = null,
     /// <summary>
     /// Host the HTTP listener binds to; JSON <c>bindHost</c> in <c>Settings.json</c>. Defaults to <c>127.0.0.1</c> so a dev server is
     /// not reachable from the internet; set it to <c>0.0.0.0</c> only deliberately (e.g. a container or a private LAN test).

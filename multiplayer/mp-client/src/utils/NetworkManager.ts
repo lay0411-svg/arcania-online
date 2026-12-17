@@ -39,6 +39,9 @@ import {
     PlayerMovementStateChanged,
     PlayerReceiveDamage,
     PlayerReconnected,
+    PlayerProgress,
+    ExpGained,
+    LevelUp,
     PlayersEnteredRange,
     PlayersLeftRange,
     PlayerTakeDamage,
@@ -73,6 +76,10 @@ import {
     GROUND_STATES_ENTERED_RANGE_RECEIVED,
     GROUND_STATES_LEFT_RANGE_RECEIVED,
     HP_UPDATED_RECEIVED,
+    PLAYER_HUD_RESET,
+    PLAYER_PROGRESS_RECEIVED,
+    EXP_GAINED_RECEIVED,
+    LEVEL_UP_RECEIVED,
     INITIAL_GAME_WORLD_STATE_RECEIVED,
     MONSTER_ATTACKED_MONSTER_RECEIVED,
     MONSTER_ATTACKED_RECEIVED,
@@ -189,6 +196,9 @@ import {
     type PlayerReceiveDamageEventData,
     type PlayerResurrectedEventData,
     type PlayerTakeDamageEventData,
+    type PlayerProgressEventData,
+    type ExpGainedEventData,
+    type LevelUpEventData,
     type SpellCastCancelledEventData,
     type SpellCastStartedEventData,
     type SpellEntry,
@@ -519,6 +529,7 @@ export class NetworkManager {
                         this.selfPlayerId = undefined;
                         this.pendingSpawnProtectionForSelf = false;
                         this.pendingInitialGameWorldState = undefined;
+                        EventBus.emit(PLAYER_HUD_RESET);
                         this.lastSelfHp = undefined;
                         this.lastSelfMaxHp = undefined;
                         this.initialStateMergeBase = undefined;
@@ -970,6 +981,7 @@ export class NetworkManager {
             this.lastSelfHp = undefined;
             this.lastSelfMaxHp = undefined;
             this.initialStateMergeBase = undefined;
+            EventBus.emit(PLAYER_HUD_RESET);
             this.latestInventorySnapshot = undefined;
             this.clearOtherPlayersState();
             this.clearMonstersInViewState();
@@ -1343,6 +1355,16 @@ export class NetworkManager {
                 case 'hpUpdated':
                     this.handleHpUpdated(message.payload.value);
                     break;
+                // Phase 2-1 character growth: only the server decides level, experience and the stats they imply.
+                case 'playerProgress':
+                    this.handlePlayerProgress(message.payload.value);
+                    break;
+                case 'expGained':
+                    this.handleExpGained(message.payload.value);
+                    break;
+                case 'levelUp':
+                    this.handleLevelUp(message.payload.value);
+                    break;
                 case 'playerDied':
                     this.handlePlayerDied(message.payload.value);
                     break;
@@ -1482,6 +1504,18 @@ export class NetworkManager {
 
         this.lastSelfHp = data.hp;
         this.lastSelfMaxHp = data.maxHp;
+        EventBus.emit(PLAYER_PROGRESS_RECEIVED, {
+            level: data.level,
+            exp: data.exp,
+            expNext: data.expNext,
+            hp: data.hp,
+            maxHp: data.maxHp,
+            mp: data.mp,
+            maxMp: data.maxMp,
+            attack: data.attackDamage,
+            defense: data.defense,
+            damageReductionPercent: data.damageReductionPercent,
+        } satisfies PlayerProgressEventData);
 
         if (data.pingIntervalMs > 0) {
             this.pingIntervalMs = data.pingIntervalMs;
@@ -1971,7 +2005,46 @@ export class NetworkManager {
     private handleHpUpdated(data: HpUpdated): void {
         this.lastSelfHp = data.hp;
         this.lastSelfMaxHp = data.maxHp;
-        EventBus.emit(HP_UPDATED_RECEIVED, { hp: data.hp, maxHp: data.maxHp });
+        EventBus.emit(HP_UPDATED_RECEIVED, { hp: data.hp, maxHp: data.maxHp, mp: data.mp, maxMp: data.maxMp });
+    }
+
+    /** Full growth snapshot: the HUD's single source of truth for level, experience and HP/MP. */
+    private handlePlayerProgress(data: PlayerProgress): void {
+        this.lastSelfHp = data.hp;
+        this.lastSelfMaxHp = data.maxHp;
+        EventBus.emit(PLAYER_PROGRESS_RECEIVED, {
+            level: data.level,
+            exp: data.exp,
+            expNext: data.expNext,
+            hp: data.hp,
+            maxHp: data.maxHp,
+            mp: data.mp,
+            maxMp: data.maxMp,
+            attack: data.attack,
+            defense: data.defense,
+            damageReductionPercent: data.damageReductionPercent,
+        } satisfies PlayerProgressEventData);
+    }
+
+    /** Experience awarded for one kill; the HUD shows the gain and takes the bar from the next snapshot. */
+    private handleExpGained(data: ExpGained): void {
+        EventBus.emit(EXP_GAINED_RECEIVED, {
+            amount: data.amount,
+            exp: data.exp,
+            expNext: data.expNext,
+        } satisfies ExpGainedEventData);
+    }
+
+    /** One level reached; a kill that crosses several levels arrives as one message per level. */
+    private handleLevelUp(data: LevelUp): void {
+        EventBus.emit(LEVEL_UP_RECEIVED, {
+            level: data.level,
+            maxHp: data.maxHp,
+            maxMp: data.maxMp,
+            attack: data.attack,
+            defense: data.defense,
+            damageReductionPercent: data.damageReductionPercent,
+        } satisfies LevelUpEventData);
     }
 
     private handlePlayerDied(data: { playerId: bigint; x: number; y: number }): void {

@@ -154,7 +154,6 @@ public class GameWorldMonster : GameWorldActionableEntity {
 
     /// <summary>Corpse linger duration (ms) from catalog or settings; sent on <c>monster_died</c>.</summary>
     public int CorpseDecayDurationMs { get; }
-
     /// <summary>When <see cref="Dead"/>, instant when the corpse is removed from the map.</summary>
     public DateTimeOffset? CorpseDecayUntil => corpseDecayUntil;
 
@@ -163,6 +162,27 @@ public class GameWorldMonster : GameWorldActionableEntity {
 
     /// <summary>Catalog spell entries for AI casts (empty when the monster has no spells).</summary>
     public IReadOnlyList<MonsterSpellEntry> ConfiguredSpells => configuredSpells;
+
+    /// <summary>
+    /// Experience granted to the player credited with the kill (0 for GM summons and unrewarding monsters). Set at spawn
+    /// from <c>Monsters.json</c> <c>exp</c> or <c>monsterDefaults.exp</c>.
+    /// </summary>
+    public int ExperienceReward { get; }
+
+    /// <summary>
+    /// Id of the player whose damage earns this kill's experience. Set by every player-sourced hit while the monster is
+    /// alive; read once by the death fan-out, which is the only place experience is granted, so a kill cannot pay twice.
+    /// </summary>
+    public long? KillingBlowPlayerId { get; private set; }
+
+    /// <summary>Records the player behind the latest damage, so a kill pays the player who landed the killing blow.</summary>
+    public void RecordPlayerDamageCredit(long playerId) {
+        if (dead || playerId == 0) {
+            return;
+        }
+
+        KillingBlowPlayerId = playerId;
+    }
 
     private readonly MonsterSpellEntry[] configuredSpells;
 
@@ -193,7 +213,8 @@ public class GameWorldMonster : GameWorldActionableEntity {
         int corpseDecayDurationMs = 3000,
         int catalogMonsterId = 0,
         int initialFacingDirection = 4,
-        MonsterSpellEntry[]? monsterSpells = null) {
+        MonsterSpellEntry[]? monsterSpells = null,
+        int experienceReward = 0) {
         if (string.IsNullOrWhiteSpace(name)) {
             throw new ArgumentException("Monster name is required.", nameof(name));
         }
@@ -263,6 +284,7 @@ public class GameWorldMonster : GameWorldActionableEntity {
         hp = maxHpValue;
         CorpseDecayDurationMs = corpseDecayDurationMs;
         CatalogMonsterId = catalogMonsterId;
+        ExperienceReward = Math.Max(0, experienceReward);
         SetFacingDirection(initialFacingDirection);
         configuredSpells = monsterSpells is { Length: > 0 } s ? s : Array.Empty<MonsterSpellEntry>();
     }

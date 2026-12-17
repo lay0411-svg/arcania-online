@@ -66,6 +66,20 @@ public static class NetworkManager {
         int arrowSpeedPxPerSec,
         int hp,
         int maxHp,
+        /// <summary>Character level (Phase 2-1 growth snapshot).</summary>
+        int level,
+        /// <summary>Experience toward the next level.</summary>
+        int exp,
+        /// <summary>Experience needed for the next level; 0 at max level.</summary>
+        int expNext,
+        /// <summary>Current MP.</summary>
+        int mp,
+        /// <summary>Max MP for the level.</summary>
+        int maxMp,
+        /// <summary>Defense points (1 per 5 levels); each point is 2% incoming damage reduction.</summary>
+        int defense,
+        /// <summary>Incoming damage reduction percent implied by <paramref name="defense"/> (capped at 60).</summary>
+        int damageReductionPercent,
         int playerPickupAnimationTimeMs,
         int playerBowAnimationDurationMs,
         int attackStunDurationMs,
@@ -96,6 +110,13 @@ public static class NetworkManager {
             ArrowSpeedPxPerSec = arrowSpeedPxPerSec,
             Hp = hp,
             MaxHp = maxHp,
+            Level = level,
+            Exp = exp,
+            ExpNext = expNext,
+            Mp = mp,
+            MaxMp = maxMp,
+            Defense = defense,
+            DamageReductionPercent = damageReductionPercent,
             PlayerPickupAnimationTimeMs = playerPickupAnimationTimeMs,
             PlayerBowAnimationDurationMs = playerBowAnimationDurationMs,
             AttackStunDurationMs = attackStunDurationMs,
@@ -1090,11 +1111,61 @@ public static class NetworkManager {
         };
     }
 
-    public static ServerMessage CreateHpUpdated(int hp, int maxHp) {
+    public static ServerMessage CreateHpUpdated(int hp, int maxHp, int mp = 0, int maxMp = 0) {
         return new ServerMessage {
             HpUpdated = new HpUpdated {
                 Hp = hp,
                 MaxHp = maxHp,
+                Mp = mp,
+                MaxMp = maxMp,
+            },
+        };
+    }
+
+    /// <summary>Full growth snapshot for one player: the client's HUD trusts only this (and <see cref="InitialState"/>), never its own arithmetic.</summary>
+    public static ServerMessage CreatePlayerProgress(GameWorldPlayer player) {
+        ArgumentNullException.ThrowIfNull(player);
+        return new ServerMessage {
+            PlayerProgress = new PlayerProgress {
+                Level = player.Level,
+                Exp = player.Experience,
+                ExpNext = player.ExperienceToNextLevel,
+                Hp = player.Hp,
+                MaxHp = player.MaxHp,
+                Mp = player.Mp,
+                MaxMp = player.MaxMp,
+                Attack = player.Damage,
+                Defense = player.Defense,
+                DamageReductionPercent = player.DamageReductionPercent,
+            },
+        };
+    }
+
+    /// <summary>Experience gained event (client shows the gain and re-reads the bar from <see cref="ServerMessage.PlayerProgress"/>).</summary>
+    public static ServerMessage CreateExpGained(int amount, int exp, int expNext) {
+        return new ServerMessage {
+            ExpGained = new ExpGained {
+                Amount = amount,
+                Exp = exp,
+                ExpNext = expNext,
+            },
+        };
+    }
+
+    /// <summary>Level-up notice carrying the stats the new level grants, so the client can show the change immediately.</summary>
+    /// <remarks>
+    /// Takes the level rather than the player because a single kill can cross several levels: by then the player object
+    /// already holds the last one, while each message has to describe its own level.
+    /// </remarks>
+    public static ServerMessage CreateLevelUp(int level) {
+        return new ServerMessage {
+            LevelUp = new LevelUp {
+                Level = level,
+                MaxHp = Server.Leveling.LevelRules.MaxHp(level),
+                MaxMp = Server.Leveling.LevelRules.MaxMp(level),
+                Attack = Server.Leveling.LevelRules.Attack(level),
+                Defense = Server.Leveling.LevelRules.DefensePoints(level),
+                DamageReductionPercent = Server.Leveling.LevelRules.DamageReductionPercent(level),
             },
         };
     }

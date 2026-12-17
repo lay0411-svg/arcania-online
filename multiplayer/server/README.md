@@ -130,6 +130,17 @@ HTTP response details: `201` register/character created, `400` invalid username/
 - **Legacy JSON vs SQLite drift** — [`docs/CHARACTER_STORE_RECONCILIATION.md`](./docs/CHARACTER_STORE_RECONCILIATION.md) records the `ws-saved` / `ws-tester` investigation (field-level differences, hashes, timestamps) and a backup-first manual reconciliation procedure; `tools/character_store_diff.py` reproduces the comparison read-only.
 - **Live E2E** — `tools/e2e/live_e2e.py` drives the 14-step scenario plus the security surface against a running server; `mp-client/e2e/browser_e2e.js` does the same through the built client in headless Chromium (desktop and iPhone-13 emulation).
 
+### Character growth: level, experience, HP/MP, defense (Phase 2-1)
+
+- **Level 1 is the character the server already had** — HP 1000, MP 100, attack 100, defense 0 — so every existing save becomes a level-1 character instead of getting weaker. Growth per level: max HP +20, max MP +10, attack +3, defense `floor(level / 5)` points where each point is 2% incoming damage reduction (capped at 60%), up to level 50 (HP 1980 / MP 590 / attack 247 / 10 points = 20%).
+- **Experience is data, growth is a pure function** — `Config/Levels.json` holds the fixed table `need(L) = floor(100 * L^1.6)` (level 1→2 = 100, level 50 reached at 979,397 total, last row 0); `Leveling/LevelRules` derives every stat from the level. `settings.leveling.maxLevel` must match the table and `settings.leveling.expRate` multiplies monster experience (1.0 live, 10–100 for verification).
+- **Monster experience lives in `Monsters.json`** (`exp`, fallback `monsterDefaults.exp`) next to the tier HP and damage; the 12 monsters actually placed in a world (`aresden`, `elvine`, `promiseland`) reward 10…1,207 experience with the designed HP/damage. A dwell monster whose reward is 0 logs a startup warning.
+- **Experience is granted exactly once, from the death hook** — every player-sourced hit records the attacker on the monster (`GameWorldMonster.RecordPlayerDamageCredit`), and `MonsterVisibility.BroadcastMonsterDied` — the single death fan-out, reached only on the transition to 0 HP — pays the credited player through `Helpers/Progression`. GM `killAllMonsters` and GM summons carry no reward, so neither pays out.
+- **The server decides every number** — `GameWorldPlayer.AddExperience` applies level-ups (a single area kill can cross several), raises max HP/MP by the growth step, carries that increase into the current values, adds the 10% level-up heal, and stops at level 50 with experience capped. No client packet carries a level or experience value; stat packets stay GM-only.
+- **Incoming damage** — the target's level reduction is applied in one place for monster melee, monster spells, player attacks and ground effects, so the number the client shows equals the HP actually lost (minimum 1).
+- **Persistence** — `PlayerPersistenceState` gains `Level`, `Exp`, `Hp`, `Mp` and `DamageOverride` at the end with defaults, so saves written before Phase 2-1 still load (level 1, full HP/MP, and a legacy `Damage` of 100 becomes "derive attack from level" while any other value stays a GM override). `DamageOverride` 0 means "from level"; a GM slider value above 0 is kept.
+- **Wire and client** — `InitialState` carries level/exp/exp_next/mp/max_mp/defense/damage_reduction_percent, `HpUpdated` carries mp/max_mp, and the server sends `PlayerProgress` (full snapshot), `ExpGained` and `LevelUp` (one per level, with that level's stats). `mp-client` renders the HUD (level badge, experience bar with numbers, HP and MP gauges, level-up banner) from those snapshots only, and shrinks to a slim bottom bar on 390×844 and 844×390 screens.
+
 ## Tests
 
 The xUnit suite lives in [`multiplayer/server.tests`](../server.tests) and drives the real server types in-process (no socket required):
@@ -158,6 +169,7 @@ dotnet test multiplayer/server.tests
 | `Auth/ConnectionAuthenticatorTests` | ticket + owned character succeeds, replay/expired/malformed refused generically, another account's character refused (and the ticket spent), unclaimed/unknown character refused, stored row name wins, missing account refused, GM from role or username allowlist only, forged ids cannot escalate, no ticket in outcomes |
 | `SessionOwnershipBindingTests` | session stores account/character binding, clear on close, reattach requires same account/character, one live session per character |
 | `Characters/CharacterStoreAuditTests` | JSON-vs-SQLite audit reports identical/drifted/unregistered/skipped/missing-file rows and never writes either side |
+| `Leveling/CharacterGrowthTests` | level-1 baseline, experience and multi-level-ups, level-up growth and bonus heal, max-level ceiling, clamped abnormal stored values, kill experience paid once, damage reduction, save/reload, legacy-save migration, cross-account isolation, and the packaged level table versus the design formula |
 
 `Infrastructure/TestWorld` builds a real `GameWorld` from the repository configuration with captured outbound callbacks, so new tests (experience, level-up, stat allocation) only need `JoinPlayer` / `Send` / `Advance`.
 

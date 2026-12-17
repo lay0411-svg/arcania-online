@@ -12,6 +12,7 @@ import { InventoryItemHoverOverlay } from './ui/overlays/InventoryItemHoverOverl
 import { MonsterHoverOverlay } from './ui/overlays/MonsterHoverOverlay';
 import { NpcHoverOverlay } from './ui/overlays/NpcHoverOverlay';
 import { PlayerHoverOverview } from './ui/overlays/PlayerHoverOverview';
+import { PlayerHudOverlay } from './ui/overlays/PlayerHudOverlay';
 import { SoundDialog } from './ui/dialogs/SoundDialog';
 import { MonsterDialog } from './ui/dialogs/MonsterDialog';
 import { NPCDialog } from './ui/dialogs/NPCDialog';
@@ -911,6 +912,7 @@ function App()
                 <MonsterHoverOverlay />
                 <NpcHoverOverlay />
                 <PlayerHoverOverview />
+                <PlayerHudOverlay />
                 
                 {showDeathDialog && (
                     <DeathDialog

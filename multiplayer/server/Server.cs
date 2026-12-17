@@ -11,6 +11,7 @@ using Server;
 using Server.Admin;
 using Server.Auth;
 using Server.Characters;
+using Server.Leveling;
 using Server.Security;
 using Server.World;
 using Server.World.Game;
@@ -45,6 +46,17 @@ var worldsListMessage = NetworkManager.CreateWorldsList(gameWorlds);
 var monstersConfig = await Config.LoadMonstersConfig();
 var monstersListMessage = NetworkManager.CreateMonstersList(monstersConfig);
 var spellsConfig = await Config.LoadSpellsConfig();
+// Phase 2-1: the experience table is data (Config/Levels.json); gameplay reads it through LevelRules.
+var levelsConfig = await Config.LoadLevelsConfig();
+var levelTable = LevelTable.FromConfig(levelsConfig);
+if (settings.Leveling is { } levelingSettings && levelingSettings.MaxLevel != levelTable.MaxLevel) {
+    throw new InvalidOperationException(
+        $"Settings.json leveling.maxLevel ({levelingSettings.MaxLevel}) must match Levels.json maxLevel ({levelTable.MaxLevel}).");
+}
+LevelRules.Configure(levelTable);
+Console.WriteLine(
+    $"[Server] Level curve: {levelTable.MaxLevel} levels, level 50 needs {levelTable.CumulativeTo(levelTable.MaxLevel):N0} total experience, " +
+    $"kill experience rate x{settings.Leveling?.ExpRate ?? 1.0:0.##}.");
 var (monsterCatalog, monstersById) = Config.BuildMonsterCatalog(monstersConfig);
 var spellsById = Config.BuildSpellCatalog(spellsConfig);
 Config.ValidateMonsterSpellReferences(monstersById, spellsById);
@@ -114,6 +126,7 @@ if (!settings.BindsToLoopbackOnly) {
 Console.WriteLine($"[Server] Listening on http://{bindHost}:{settings.Port}; characters in SQLite '{authServices.DatabasePath}', legacy JSON in '{charsDirectory}'.");
 foreach (var gw in gameWorlds) {
     Config.ValidateGameWorldDwellAreas(gw, monstersById);
+    WarnOnUnrewardingDwellMonsters(gw, monstersById);
     Config.ValidateGameWorldNpcPlacements(gw, npcsById);
     Config.ValidateGameWorldNpcNotOnTeleportCells(gw);
     var teleportLocs = ResolveTeleportLocs(gw, gameWorldsById);
@@ -571,6 +584,29 @@ static string ResolveDirectory(string configuredPath) {
     return Path.IsPathRooted(configuredPath)
         ? Path.GetFullPath(configuredPath)
         : Path.GetFullPath(Path.Combine(Directory.GetCurrentDirectory(), configuredPath));
+}
+
+/// <summary>
+/// Phase 2-1: a monster placed in a dwell area that rewards no experience is almost always a missing <c>exp</c> in
+/// <c>Monsters.json</c>, so say so at startup instead of letting the gap pass silently.
+/// </summary>
+static void WarnOnUnrewardingDwellMonsters(GameWorldConfig gameWorld, IReadOnlyDictionary<int, MonsterConfig> monstersById) {
+    if (gameWorld.DwellAreas is not { Length: > 0 } dwellAreas) {
+        return;
+    }
+
+    var reported = new HashSet<string>(StringComparer.Ordinal);
+    foreach (var dwell in dwellAreas) {
+        if (!monstersById.TryGetValue(dwell.MonsterId, out var monster) || monster.Exp is int exp && exp > 0) {
+            continue;
+        }
+
+        if (reported.Add(monster.Sprite)) {
+            Console.WriteLine(
+                $"[Server] Warning: monster '{monster.Name}' (id {monster.Id}) is placed in world '{gameWorld.Id}' but its " +
+                "experience reward is 0; set exp in Monsters.json if it should reward kills.");
+        }
+    }
 }
 
 static GameWorldTeleportSet[] ResolveTeleportLocs(
