@@ -9,9 +9,25 @@ import { ITEMS, ItemTypes, ItemEffect, type Effect } from '../../constants/Items
 import { EventBus } from '../../game/EventBus';
 import { ITEM_CREATE_REQUESTED } from '../../constants/EventNames';
 
-/** Format ItemTypes enum value for display (e.g. "accessory" → "Accessory"). */
+/** Korean display names for the item categories (enum values stay English). */
+const CATEGORY_LABELS_KO: Record<string, string> = {
+    weapon: '무기',
+    shield: '방패',
+    armor: '갑옷',
+    hauberk: '상의',
+    leggings: '하의',
+    helmet: '투구',
+    cape: '망토',
+    boots: '부츠',
+    accessory: '장신구',
+    necklace: '목걸이',
+    ring: '반지',
+    misc: '기타',
+};
+
+/** Format ItemTypes enum value for display (e.g. "accessory" → "장신구"). */
 function formatCategoryLabel(type: ItemTypes): string {
-    return type.charAt(0).toUpperCase() + type.slice(1);
+    return CATEGORY_LABELS_KO[type] ?? type;
 }
 
 /** Group items by ItemTypes category, sorted alphabetically (categories first, then items). */
@@ -74,7 +90,7 @@ export function ItemDialog({
 
     return (
         <DraggableDialog
-            title="Items"
+            title="아이템"
             position={position}
             id="item-dialog"
             zIndex={zIndex}
@@ -87,7 +103,7 @@ export function ItemDialog({
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', padding: '8px' }}>
                 <div>
                     <label htmlFor="item-select" className="rpg-label" style={{ marginBottom: '4px', display: 'block' }}>
-                        Item
+                        아이템
                     </label>
                     <select
                         id="item-select"
@@ -108,11 +124,11 @@ export function ItemDialog({
                 </div>
 
                 <div>
-                    <div className="rpg-section-title" style={{ marginBottom: '6px' }}>Effects</div>
+                    <div className="rpg-section-title" style={{ marginBottom: '6px' }}>이펙트</div>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                         <RpgCheckbox
                             id="appearance-glow"
-                            label="Appearance Glow (unofficial)"
+                            label="외형 광채 (비공식)"
                             checked={appearanceGlowEnabled}
                             onCheckedChange={(c) => setAppearanceGlowEnabled(c === true)}
                         />
@@ -130,7 +146,7 @@ export function ItemDialog({
                         )}
                         <RpgCheckbox
                             id="appearance-glare"
-                            label="Appearance Glare"
+                            label="외형 섬광"
                             checked={appearanceGlareEnabled}
                             onCheckedChange={(c) => setAppearanceGlareEnabled(c === true)}
                         />
@@ -148,7 +164,7 @@ export function ItemDialog({
                         )}
                         <RpgCheckbox
                             id="appearance-tint"
-                            label="Appearance Tint"
+                            label="외형 색조"
                             checked={appearanceTintEnabled}
                             onCheckedChange={(c) => setAppearanceTintEnabled(c === true)}
                         />
@@ -166,7 +182,7 @@ export function ItemDialog({
                         )}
                         <RpgCheckbox
                             id="inventory-tint"
-                            label="Inventory Tint"
+                            label="가방 색조"
                             checked={inventoryTintEnabled}
                             onCheckedChange={(c) => setInventoryTintEnabled(c === true)}
                         />
@@ -186,7 +202,7 @@ export function ItemDialog({
                 </div>
 
                 <RpgButton onClick={handleCreateItem}>
-                    Create item
+                    아이템 생성
                 </RpgButton>
             </div>
         </DraggableDialog>

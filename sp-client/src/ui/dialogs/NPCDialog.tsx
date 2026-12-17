@@ -22,14 +22,14 @@ interface NPCDialogProps {
 const NPC_OPTIONS = getAllNPCOptions().sort((a, b) => a.label.localeCompare(b.label));
 
 const DIRECTION_OPTIONS = [
-    { label: 'North', value: Direction.North },
-    { label: 'North East', value: Direction.NorthEast },
-    { label: 'East', value: Direction.East },
-    { label: 'South East', value: Direction.SouthEast },
-    { label: 'South', value: Direction.South },
-    { label: 'South West', value: Direction.SouthWest },
-    { label: 'West', value: Direction.West },
-    { label: 'North West', value: Direction.NorthWest },
+    { label: '북', value: Direction.North },
+    { label: '북동', value: Direction.NorthEast },
+    { label: '동', value: Direction.East },
+    { label: '남동', value: Direction.SouthEast },
+    { label: '남', value: Direction.South },
+    { label: '남서', value: Direction.SouthWest },
+    { label: '서', value: Direction.West },
+    { label: '북서', value: Direction.NorthWest },
 ];
 
 export function NPCDialog({
@@ -50,7 +50,7 @@ export function NPCDialog({
 
     return (
         <DraggableDialog
-            title="Summon NPC"
+            title="NPC 소환"
             position={position}
             id="npc-dialog"
             zIndex={zIndex}
@@ -82,7 +82,7 @@ export function NPCDialog({
                     </div>
                     <div style={{ marginBottom: '3px' }}>
                         <div className="rpg-section-title" style={{ marginBottom: '3px' }}>
-                            Direction
+                            방향
                         </div>
                         <select
                             id="npc-direction-select"
@@ -116,7 +116,7 @@ export function NPCDialog({
                             minWidth: '100px',
                         }}
                     >
-                        Summon
+                        소환
                     </RpgButton>
                     <RpgButton
                         onClick={handleKillAll}
@@ -126,7 +126,7 @@ export function NPCDialog({
                             minWidth: '100px',
                         }}
                     >
-                        Kill all
+                        모두 제거
                     </RpgButton>
                 </div>
             </div>

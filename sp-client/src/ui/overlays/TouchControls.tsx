@@ -65,64 +65,64 @@ export function TouchControls() {
                         type="button"
                         className={`touch-btn ${runMode ? 'touch-btn--active' : ''}`}
                         onClick={() => setRunMode(!runMode)}
-                        aria-label={runMode ? 'Walk mode' : 'Run mode'}
+                        aria-label={runMode ? '걷기 모드' : '달리기 모드'}
                     >
                         <span className="touch-btn__icon">{runMode ? '🏃' : '🚶'}</span>
-                        <span className="touch-btn__label">{runMode ? 'RUN' : 'WALK'}</span>
+                        <span className="touch-btn__label">{runMode ? '달리기' : '걷기'}</span>
                     </button>
                     <button
                         type="button"
                         className={`touch-btn ${attackMode ? 'touch-btn--active' : ''}`}
                         onClick={() => setAttackMode(!attackMode)}
-                        aria-label={attackMode ? 'Peace mode' : 'Attack mode'}
+                        aria-label={attackMode ? '평화 모드' : '전투 모드'}
                     >
                         <span className="touch-btn__icon">{attackMode ? '⚔️' : '🕊️'}</span>
-                        <span className="touch-btn__label">{attackMode ? 'ATK' : 'PEACE'}</span>
+                        <span className="touch-btn__label">{attackMode ? '전투' : '평화'}</span>
                     </button>
                     <button
                         type="button"
                         className="touch-btn"
                         onClick={() => setCastDialogOpen(true)}
-                        aria-label="Spells"
+                        aria-label="마법"
                     >
                         <span className="touch-btn__icon">✨</span>
-                        <span className="touch-btn__label">SPELL</span>
+                        <span className="touch-btn__label">마법</span>
                     </button>
                     <button
                         type="button"
                         className="touch-btn"
                         onClick={() => setInventoryDialogOpen(true)}
-                        aria-label="Inventory"
+                        aria-label="가방"
                     >
                         <span className="touch-btn__icon">🎒</span>
-                        <span className="touch-btn__label">BAG</span>
+                        <span className="touch-btn__label">가방</span>
                     </button>
                     <button
                         type="button"
                         className="touch-btn"
                         onClick={() => setMapDialogOpen(true)}
-                        aria-label="Maps"
+                        aria-label="지도"
                     >
                         <span className="touch-btn__icon">🗺️</span>
-                        <span className="touch-btn__label">MAP</span>
+                        <span className="touch-btn__label">지도</span>
                     </button>
                     <button
                         type="button"
                         className="touch-btn"
                         onClick={() => setMinimapDialogOpen(!minimapOpen)}
-                        aria-label="Minimap"
+                        aria-label="미니맵"
                     >
                         <span className="touch-btn__icon">🧭</span>
-                        <span className="touch-btn__label">MINI</span>
+                        <span className="touch-btn__label">미니맵</span>
                     </button>
                     <button
                         type="button"
                         className="touch-btn"
                         onClick={() => setControlsDialogOpen(true)}
-                        aria-label="Menu"
+                        aria-label="메뉴"
                     >
                         <span className="touch-btn__icon">☰</span>
-                        <span className="touch-btn__label">MENU</span>
+                        <span className="touch-btn__label">메뉴</span>
                     </button>
                     <button
                         type="button"
@@ -131,10 +131,10 @@ export function TouchControls() {
                             e.preventDefault();
                             EventBus.emit(IN_UI_TOUCH_ATTACK);
                         }}
-                        aria-label="Attack nearest monster"
+                        aria-label="가장 가까운 몬스터 공격"
                     >
                         <span className="touch-btn__icon">🗡️</span>
-                        <span className="touch-btn__label">ATTACK</span>
+                        <span className="touch-btn__label">공격</span>
                     </button>
                 </div>
             </div>
@@ -144,7 +144,7 @@ export function TouchControls() {
                     type="button"
                     className="touch-dialog-close"
                     onClick={closeAllDialogs}
-                    aria-label="Close dialog"
+                    aria-label="창 닫기"
                 >
                     ✕
                 </button>
@@ -199,7 +199,7 @@ function Joystick() {
             ref={baseRef}
             className="touch-joystick"
             role="application"
-            aria-label="Movement joystick"
+            aria-label="이동 조이스틱"
             onPointerDown={(e) => {
                 e.preventDefault();
                 pointerIdRef.current = e.pointerId;

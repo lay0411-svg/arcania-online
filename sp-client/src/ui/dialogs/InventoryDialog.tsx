@@ -26,6 +26,18 @@ interface InventoryDialogProps {
 
 const DRAG_GHOST_SIZE = 48;
 const BAG_ITEM_SIZE = 48;
+
+/** Korean labels for the equipment slot ids shown under each slot (ids stay English). */
+const SLOT_LABELS_KO: Record<string, string> = {
+    helmet: '투구',
+    armor: '갑옷',
+    hauberk: '상의',
+    weapon: '무기',
+    shield: '방패',
+    leggings: '하의',
+    cape: '망토',
+    boots: '부츠',
+};
 const BAG_PADDING = 8;
 /** Minimum pixel movement to treat as a drag; below this, release cancels drag (allows double-click to equip). */
 const DRAG_THRESHOLD_PX = 8;
@@ -507,7 +519,7 @@ export function InventoryDialog({
 
     return (
         <DraggableDialog
-            title="Inventory"
+            title="가방"
             position={position}
             id="inventory-dialog"
             zIndex={zIndex}
@@ -521,11 +533,11 @@ export function InventoryDialog({
                 <div className="inventory-equipped-area">
                     {(() => {
                         const getSlotLabel = (slot: EquipmentSlot) => {
-                            if (slot === ItemTypes.ACCESSORY) return 'ACC';
-                            if (slot === ItemTypes.NECKLACE) return 'NECK';
-                            if (slot === RING_SLOT_LEFT || slot === RING_SLOT_RIGHT) return 'Ring';
+                            if (slot === ItemTypes.ACCESSORY) return '장신구';
+                            if (slot === ItemTypes.NECKLACE) return '목걸이';
+                            if (slot === RING_SLOT_LEFT || slot === RING_SLOT_RIGHT) return '반지';
                             const slotId = EQUIPMENT_SLOT_TO_SLOT_ID[slot];
-                            return slotId.charAt(0).toUpperCase() + slotId.slice(1);
+                            return SLOT_LABELS_KO[slotId] ?? slotId;
                         };
                         const renderEquippableSlot = (slot: EquipmentSlot, slotRef?: React.RefObject<HTMLDivElement | null>) => {
                             const slotId = EQUIPMENT_SLOT_TO_SLOT_ID[slot];

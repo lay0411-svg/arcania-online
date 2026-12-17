@@ -22,14 +22,14 @@ interface MonsterDialogProps {
 const MONSTER_OPTIONS = getAllMonsterOptions().sort((a, b) => a.label.localeCompare(b.label));
 
 const DIRECTION_OPTIONS = [
-    { label: 'North', value: Direction.North },
-    { label: 'North East', value: Direction.NorthEast },
-    { label: 'East', value: Direction.East },
-    { label: 'South East', value: Direction.SouthEast },
-    { label: 'South', value: Direction.South },
-    { label: 'South West', value: Direction.SouthWest },
-    { label: 'West', value: Direction.West },
-    { label: 'North West', value: Direction.NorthWest },
+    { label: '북', value: Direction.North },
+    { label: '북동', value: Direction.NorthEast },
+    { label: '동', value: Direction.East },
+    { label: '남동', value: Direction.SouthEast },
+    { label: '남', value: Direction.South },
+    { label: '남서', value: Direction.SouthWest },
+    { label: '서', value: Direction.West },
+    { label: '북서', value: Direction.NorthWest },
 ];
 
 export function MonsterDialog({
@@ -76,7 +76,7 @@ export function MonsterDialog({
 
     return (
         <DraggableDialog 
-            title="Summon Monster" 
+            title="몬스터 소환" 
             position={position} 
             id="monster-dialog" 
             zIndex={zIndex} 
@@ -90,7 +90,7 @@ export function MonsterDialog({
                 <div style={{ display: 'flex', flexDirection: 'row', flex: 1, minHeight: 0 }}>
                     <div style={{ flex: 1, minWidth: 0, overflow: 'auto', paddingRight: 8 }}>
                         <div style={{ marginBottom: '3px' }}>
-                            <div className="rpg-section-title" style={{ marginBottom: '3px' }}>Monster</div>
+                            <div className="rpg-section-title" style={{ marginBottom: '3px' }}>몬스터</div>
                             <select
                                 id="monster-select"
                                 className="rpg-select"
@@ -106,7 +106,7 @@ export function MonsterDialog({
                             </select>
                         </div>
                         <div style={{ marginBottom: '3px' }}>
-                            <div className="rpg-section-title" style={{ marginBottom: '3px' }}>Direction</div>
+                            <div className="rpg-section-title" style={{ marginBottom: '3px' }}>방향</div>
                             <select
                                 id="direction-select"
                                 className="rpg-select"
@@ -122,7 +122,7 @@ export function MonsterDialog({
                             </select>
                         </div>
                         <div style={{ marginBottom: '3px' }}>
-                            <div className="rpg-section-title" style={{ marginBottom: '3px' }}>Attack type</div>
+                            <div className="rpg-section-title" style={{ marginBottom: '3px' }}>공격 방식</div>
                             <select
                                 id="monster-attack-type-select"
                                 className="rpg-select"
@@ -130,14 +130,14 @@ export function MonsterDialog({
                                 onChange={(e) => setAttackType(Number(e.target.value) as AttackType)}
                                 style={{ width: '100%' }}
                             >
-                                <option value={AttackType.NoInterrupt}>No Interrupt</option>
-                                <option value={AttackType.Interrupt}>Interrupt</option>
-                                <option value={AttackType.InterruptKnockback}>Interrupt Knockback</option>
+                                <option value={AttackType.NoInterrupt}>경직 없음</option>
+                                <option value={AttackType.Interrupt}>경직</option>
+                                <option value={AttackType.InterruptKnockback}>경직 + 밀치기</option>
                             </select>
                         </div>
                         <RpgHorizontalSeparator />
                         <div className="rpg-section-title" style={{ marginTop: '6px', marginBottom: '0px' }}>
-                            Health
+                            체력
                             <span style={{ marginLeft: '8px', color: '#ffa500', fontSize: '12px' }}>
                                 ({health})
                             </span>
@@ -153,7 +153,7 @@ export function MonsterDialog({
                         </div>
                         <RpgHorizontalSeparator />
                         <div className="rpg-section-title" style={{ marginTop: '6px', marginBottom: '0px' }}>
-                            Damage
+                            공격력
                             <span style={{ marginLeft: '8px', color: '#ffa500', fontSize: '12px' }}>
                                 ({damage})
                             </span>
@@ -171,9 +171,9 @@ export function MonsterDialog({
                     <RpgVerticalSeparator />
                     <div style={{ flex: 1, minWidth: 0, overflow: 'auto', paddingLeft: 8 }}>
                         <div className="rpg-section-title" style={{ marginTop: '6px', marginBottom: '0px' }}>
-                            Movement speed
+                            이동 속도
                             <span style={{ marginLeft: '8px', color: '#ffa500', fontSize: '12px' }}>
-                                ({movementSpeed}{movementSpeed === 0 ? ' - Idle Only' : ''})
+                                ({movementSpeed}{movementSpeed === 0 ? ' - 제자리만' : ''})
                             </span>
                         </div>
                         <div className="rpg-zoom-container">
@@ -187,7 +187,7 @@ export function MonsterDialog({
                         </div>
                         <RpgHorizontalSeparator />
                         <div className="rpg-section-title" style={{ marginTop: '6px', marginBottom: '0px' }}>
-                            Attack speed
+                            공격 속도
                             <span style={{ marginLeft: '8px', color: '#ffa500', fontSize: '12px' }}>
                                 ({attackSpeed})
                             </span>
@@ -203,9 +203,9 @@ export function MonsterDialog({
                         </div>
                         <RpgHorizontalSeparator />
                         <div className="rpg-section-title" style={{ marginTop: '6px', marginBottom: '0px' }}>
-                            Follow distance
+                            추적 거리
                             <span style={{ marginLeft: '8px', color: '#ffa500', fontSize: '12px' }}>
-                                {followDistance === 0 ? '(Disabled)' : `(${followDistance} cells)`}
+                                {followDistance === 0 ? '(사용 안 함)' : `(${followDistance}칸)`}
                             </span>
                         </div>
                         <div className="rpg-zoom-container">
@@ -219,9 +219,9 @@ export function MonsterDialog({
                         </div>
                         <RpgHorizontalSeparator />
                         <div className="rpg-section-title" style={{ marginTop: '6px', marginBottom: '0px' }}>
-                            Attack distance
+                            공격 거리
                             <span style={{ marginLeft: '8px', color: '#ffa500', fontSize: '12px' }}>
-                                {attackDistance === 0 ? '(Disabled)' : `(${attackDistance} cells)`}
+                                {attackDistance === 0 ? '(사용 안 함)' : `(${attackDistance}칸)`}
                             </span>
                         </div>
                         <div className="rpg-zoom-container">
@@ -235,7 +235,7 @@ export function MonsterDialog({
                         </div>
                         <RpgHorizontalSeparator />
                         <div className="rpg-section-title" style={{ marginTop: '6px', marginBottom: '0px' }}>
-                            Transparency
+                            투명도
                         </div>
                         <div className="rpg-zoom-container">
                             <RpgSlider
@@ -250,7 +250,7 @@ export function MonsterDialog({
                         <div className="rpg-zoom-container" style={{ marginTop: '6px', marginBottom: '6px' }}>
                             <RpgCheckbox
                                 id="monster-chilled-effect-checkbox"
-                                label="Chilled effect"
+                                label="냉기 효과"
                                 checked={chilledEffect}
                                 onCheckedChange={(checked) => setChilledEffect(checked === true)}
                             />
@@ -258,7 +258,7 @@ export function MonsterDialog({
                         <div className="rpg-zoom-container" style={{ marginTop: '6px', marginBottom: '6px' }}>
                             <RpgCheckbox
                                 id="monster-berserked-effect-checkbox"
-                                label="Berserked effect"
+                                label="광폭화 효과"
                                 checked={berserkedEffect}
                                 onCheckedChange={(checked) => setBerserkedEffect(checked === true)}
                             />
@@ -274,7 +274,7 @@ export function MonsterDialog({
                             minWidth: '100px',
                         }}
                     >
-                        Summon
+                        소환
                     </RpgButton>
                     <RpgButton
                         onClick={handleKillAll}
@@ -284,7 +284,7 @@ export function MonsterDialog({
                             minWidth: '100px',
                         }}
                     >
-                        Kill all
+                        모두 제거
                     </RpgButton>
                 </div>
             </div>

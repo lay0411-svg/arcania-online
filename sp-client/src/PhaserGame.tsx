@@ -205,15 +205,15 @@ export const PhaserGame = forwardRef<IRefPhaserGame, IProps>(function PhaserGame
             <NativeOverlayCanvas gameRef={game} />
             {contextLost && (
                 <div className="renderer-fallback" role="alert">
-                    <p>Graphics context was lost while the phone was busy.</p>
+                    <p>휴대폰이 바쁜 동안 그래픽 처리가 끊겼습니다.</p>
                     <button type="button" className="button" onClick={() => window.location.reload()}>
-                        Reload game
+                        게임 다시 불러오기
                     </button>
                 </div>
             )}
             {rendererError && (
                 <div className="renderer-fallback" role="alert">
-                    <p>WebGL could not be started on this browser.</p>
+                    <p>이 브라우저에서는 WebGL을 시작할 수 없습니다.</p>
                     <p className="renderer-fallback__detail">{rendererError}</p>
                 </div>
             )}

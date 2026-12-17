@@ -168,7 +168,7 @@ export function usesStreamingMobileMapBuilder(): boolean {
 }
 
 function emitMapStreamProgress(current: number, total: number, fileName: string): void {
-    const text = `Loading map (${current}/${total})...`;
+    const text = `맵 불러오는 중 (${current}/${total})...`;
     console.log(`[MapAssets] ${text} ${fileName}`);
     EventBus.emit(NATIVE_OVERLAY_MAP_LOADING_SHOWN, { text });
 }

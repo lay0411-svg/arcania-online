@@ -254,7 +254,7 @@ export function MinimapDialog({
                 >
                     <img 
                         src={minimapImage} 
-                        alt="Minimap"
+                        alt="미니맵"
                         style={{ 
                             imageRendering: 'pixelated',
                             display: 'block',
@@ -300,7 +300,7 @@ export function MinimapDialog({
                 </div>
             ) : (
                 <div style={{ padding: '20px', textAlign: 'center' }}>
-                    Loading minimap...
+                    미니맵 불러오는 중...
                 </div>
             )}
         </HeadlessDraggableDialog>

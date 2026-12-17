@@ -25,7 +25,7 @@ export function EffectDialog({
 
     return (
         <DraggableDialog
-            title="Cast Effect"
+            title="이펙트 재생"
             position={position}
             id="effect-dialog"
             zIndex={zIndex}
@@ -37,7 +37,7 @@ export function EffectDialog({
         >
             <div style={{ display: 'flex', flexDirection: 'column', minHeight: 100 }}>
                 <div style={{ marginBottom: '8px' }}>
-                    <div className="rpg-section-title" style={{ marginBottom: '3px' }}>Effect</div>
+                    <div className="rpg-section-title" style={{ marginBottom: '3px' }}>이펙트</div>
                     <select
                         id="effect-select"
                         className="rpg-select"
@@ -55,7 +55,7 @@ export function EffectDialog({
                 <div style={{ marginBottom: '8px' }}>
                     <RpgCheckbox
                         id="effect-infinite-loop"
-                        label="Repeat"
+                        label="반복"
                         checked={infiniteLoop}
                         onCheckedChange={(checked) => setInfiniteLoop(checked === true)}
                     />
@@ -69,7 +69,7 @@ export function EffectDialog({
                             minWidth: '100px',
                         }}
                     >
-                        Cast
+                        재생
                     </RpgButton>
                     <RpgButton
                         onClick={killAllEffects}
@@ -79,7 +79,7 @@ export function EffectDialog({
                             minWidth: '100px',
                         }}
                     >
-                        Kill all
+                        모두 제거
                     </RpgButton>
                 </div>
             </div>

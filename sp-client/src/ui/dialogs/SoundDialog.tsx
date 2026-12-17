@@ -16,13 +16,13 @@ interface SoundDialogProps {
 
 // Available music files
 const MUSIC_OPTIONS = [
-    { value: 'default.mp3', label: 'Default' },
-    { value: 'abaddon.mp3', label: 'Abaddon' },
-    { value: 'apocalypse.mp3', label: 'Apocalypse' },
-    { value: 'aresden.mp3', label: 'Aresden' },
-    { value: 'dungeon.mp3', label: 'Dungeon' },
-    { value: 'elvine.mp3', label: 'Elvine' },
-    { value: 'middleland.mp3', label: 'Middleland' },
+    { value: 'default.mp3', label: '기본' },
+    { value: 'abaddon.mp3', label: '아바돈' },
+    { value: 'apocalypse.mp3', label: '아포칼립스' },
+    { value: 'aresden.mp3', label: '아레스덴' },
+    { value: 'dungeon.mp3', label: '던전' },
+    { value: 'elvine.mp3', label: '엘바인' },
+    { value: 'middleland.mp3', label: '미들랜드' },
 ];
 
 export function SoundDialog({
@@ -82,7 +82,7 @@ export function SoundDialog({
 
     return (
         <DraggableDialog 
-            title="Sound" 
+            title="사운드" 
             position={position} 
             id="sound-dialog"
             zIndex={zIndex}
@@ -93,7 +93,7 @@ export function SoundDialog({
             }}
         >
             <div style={{ marginBottom: '3px' }}>
-                <div className="rpg-section-title" style={{ marginTop: '0px', marginBottom: '6px' }}>Music</div>
+                <div className="rpg-section-title" style={{ marginTop: '0px', marginBottom: '6px' }}>음악</div>
                 <select
                     id="music-select"
                     className="rpg-select"
@@ -117,7 +117,7 @@ export function SoundDialog({
             >
                 <RpgCheckbox
                     id="play-map-music"
-                    label="Play map music"
+                    label="맵 음악 재생"
                     checked={playMapMusic}
                     onCheckedChange={setPlayMapMusic}
                 />
@@ -125,7 +125,7 @@ export function SoundDialog({
             
             <RpgHorizontalSeparator />
             
-            <div className="rpg-section-title" style={{ marginTop: '6px', marginBottom: '0px' }}>Music volume</div>
+            <div className="rpg-section-title" style={{ marginTop: '6px', marginBottom: '0px' }}>음악 음량</div>
             <div className="rpg-zoom-container">
                 <RpgSlider
                     value={[musicVolume]}
@@ -145,7 +145,7 @@ export function SoundDialog({
             
             <RpgHorizontalSeparator />
             
-            <div className="rpg-section-title" style={{ marginTop: '6px', marginBottom: '0px' }}>Sound volume</div>
+            <div className="rpg-section-title" style={{ marginTop: '6px', marginBottom: '0px' }}>효과음 음량</div>
             <div className="rpg-zoom-container">
                 <RpgSlider
                     value={[soundVolume]}
@@ -197,7 +197,7 @@ export function SoundDialog({
                             lineHeight: '1.4',
                         }}
                     >
-                        Play map's default music on map change.
+                        맵을 옮길 때 그 맵의 기본 음악을 재생합니다.
                     </span>
                 </div>,
                 portalTarget

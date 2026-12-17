@@ -46,18 +46,18 @@ export function MapDialog({
     const weather = useStore(mapDialogStore, (state) => state.weather);
 
     const weatherOptions: { value: WeatherMode; label: string }[] = [
-        { value: 'dry', label: 'Dry' },
-        { value: 'rain-light', label: 'Rain light' },
-        { value: 'rain-medium', label: 'Rain medium' },
-        { value: 'rain-heavy', label: 'Rain heavy' },
-        { value: 'snow-light', label: 'Snow light' },
-        { value: 'snow-medium', label: 'Snow medium' },
-        { value: 'snow-heavy', label: 'Snow heavy' },
+        { value: 'dry', label: '맑음' },
+        { value: 'rain-light', label: '약한 비' },
+        { value: 'rain-medium', label: '보통 비' },
+        { value: 'rain-heavy', label: '강한 비' },
+        { value: 'snow-light', label: '약한 눈' },
+        { value: 'snow-medium', label: '보통 눈' },
+        { value: 'snow-heavy', label: '강한 눈' },
     ];
 
     return (
         <DraggableDialog 
-            title="Map" 
+            title="지도" 
             position={position} 
             id="map-dialog"
             zIndex={zIndex}
@@ -94,74 +94,74 @@ export function MapDialog({
                     marginBottom: '12px',
                 }}
             >
-                Load map
+                맵 불러오기
             </RpgButton>
 
             <RpgCheckbox
                 id="render-map-tiles"
-                label="Render map tiles"
+                label="맵 타일 표시"
                 checked={renderMapTiles}
                 onCheckedChange={setRenderMapTiles}
             />
             
             <RpgCheckbox
                 id="render-map-objects"
-                label="Render static map objects"
+                label="고정 맵 오브젝트 표시"
                 checked={renderMapObjects}
                 onCheckedChange={setRenderMapObjects}
             />
             
             <RpgCheckbox
                 id="display-sprites-info"
-                label="Display sprites information"
+                label="스프라이트 정보 표시"
                 checked={debugMode}
                 onCheckedChange={setDebugMode}
             />
             
             <RpgCheckbox
                 id="non-movable-cells"
-                label="Display non-movable cells"
+                label="이동 불가 칸 표시"
                 checked={showNonMovableCells}
                 onCheckedChange={setShowNonMovableCells}
             />
             
             <RpgCheckbox
                 id="teleport-cells"
-                label="Display teleport cells"
+                label="순간이동 칸 표시"
                 checked={showTeleportCells}
                 onCheckedChange={setShowTeleportCells}
             />
             
             <RpgCheckbox
                 id="water-cells"
-                label="Display water cells"
+                label="물 칸 표시"
                 checked={showWaterCells}
                 onCheckedChange={setShowWaterCells}
             />
             
             <RpgCheckbox
                 id="farmable-cells"
-                label="Display farmable cells"
+                label="경작 칸 표시"
                 checked={showFarmableCells}
                 onCheckedChange={setShowFarmableCells}
             />
             
             <RpgCheckbox
                 id="display-grid"
-                label="Display grid"
+                label="격자 표시"
                 checked={displayGrid}
                 onCheckedChange={setDisplayGrid}
             />
             
             <RpgCheckbox
                 id="display-large-items"
-                label="Display large items"
+                label="큰 아이템 표시"
                 checked={displayLargeItems}
                 onCheckedChange={setDisplayLargeItems}
             />
 
             <div style={{ marginTop: '12px', marginBottom: '8px' }}>
-                <label htmlFor="weather-select" style={{ display: 'block', marginBottom: '4px', fontSize: '14px' }}>Weather</label>
+                <label htmlFor="weather-select" style={{ display: 'block', marginBottom: '4px', fontSize: '14px' }}>날씨</label>
                 <select
                     id="weather-select"
                     className="rpg-select"

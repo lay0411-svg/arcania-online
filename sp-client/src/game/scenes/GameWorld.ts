@@ -341,7 +341,7 @@ export class GameWorld extends Scene {
     }
 
     private showNativeOverlayMapLoading(): void {
-        EventBus.emit(NATIVE_OVERLAY_MAP_LOADING_SHOWN, { text: 'Loading map...' });
+        EventBus.emit(NATIVE_OVERLAY_MAP_LOADING_SHOWN, { text: '맵 불러오는 중...' });
     }
 
     private hideNativeOverlayMapLoading(): void {

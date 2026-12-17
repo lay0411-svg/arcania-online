@@ -113,9 +113,9 @@ export enum AttackType {
 
 /** Human-readable labels for AttackType. */
 export const ATTACK_TYPE_LABELS: Record<AttackType, string> = {
-    [AttackType.NoInterrupt]: 'No Interrupt',
-    [AttackType.Interrupt]: 'Interrupt',
-    [AttackType.InterruptKnockback]: 'Interrupt Knockback',
+    [AttackType.NoInterrupt]: '경직 없음',
+    [AttackType.Interrupt]: '경직',
+    [AttackType.InterruptKnockback]: '경직 + 밀치기',
 };
 
 /**

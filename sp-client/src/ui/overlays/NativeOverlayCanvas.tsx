@@ -92,7 +92,7 @@ export function NativeOverlayCanvas({ gameRef }: NativeOverlayCanvasProps) {
     const healthBarRef = useRef<NativeOverlayHealthBarPayload | undefined>(undefined);
     const loadingScreenProgressRef = useRef(0);
     const mapLoadingVisibleRef = useRef(false);
-    const mapLoadingTextRef = useRef('Loading map...');
+    const mapLoadingTextRef = useRef('맵 불러오는 중...');
     const mapLoadingDrawLoggedRef = useRef(false);
     const animationFrameRef = useRef<number | undefined>(undefined);
     const resizeFrameRef = useRef<number | undefined>(undefined);
@@ -492,7 +492,7 @@ export function NativeOverlayCanvas({ gameRef }: NativeOverlayCanvasProps) {
                         className="native-overlay-login-button"
                         onClick={() => EventBus.emit(NATIVE_OVERLAY_LOGIN_REQUESTED)}
                     >
-                        Log in
+                        접속하기
                     </button>
                 </>
             ) : null}
@@ -621,7 +621,7 @@ function drawMapLoadingOverlay(context: CanvasRenderingContext2D, bounds: Overla
     context.fillRect(0, 0, backingWidth, backingHeight);
 
     context.setTransform(bounds.dpr, 0, 0, bounds.dpr, 0, 0);
-    const label = text.trim() || 'Loading map...';
+    const label = text.trim() || '맵 불러오는 중...';
     const fontSize = Math.max(20, Math.round(20 * Math.max(bounds.scaleX, bounds.scaleY)));
     context.font = `bold ${fontSize}px Georgia, serif`;
     context.textAlign = 'center';

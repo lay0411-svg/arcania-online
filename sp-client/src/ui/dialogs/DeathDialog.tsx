@@ -37,11 +37,11 @@ export function DeathDialog({
                 padding: '16px',
             }}>
                 <p style={{ margin: '0 0 16px 0' }}>
-                    Oh blimey, you died!
+                    앗, 죽었습니다!
                 </p>
                 <div style={{ display: 'flex', justifyContent: 'center' }}>
                     <RpgButton onClick={handleResurrect}>
-                        Resurrect
+                        부활
                     </RpgButton>
                 </div>
             </div>

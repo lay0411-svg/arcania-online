@@ -98,7 +98,7 @@
 .rpg-label {
     color: var(--rpg-parchment);
     font-size: 14px;
-    font-family: 'Georgia', serif;
+    font-family: 'Georgia', var(--rpg-font-kr), serif;
     user-select: none;
     display: flex;
     align-items: center;
@@ -182,7 +182,7 @@
     display: flex;
     justify-content: space-between;
     align-items: center;
-    font-family: 'Georgia', serif;
+    font-family: 'Georgia', var(--rpg-font-kr), serif;
     font-size: 14px;
 }
 
@@ -193,7 +193,7 @@
 
 .rpg-stat-value {
     color: var(--rpg-parchment);
-    font-family: 'Georgia', serif;
+    font-family: 'Georgia', var(--rpg-font-kr), serif;
     font-size: 14px;
     text-align: right;
 }
@@ -308,7 +308,7 @@
     color: var(--rpg-parchment);
     border: 2px solid var(--rpg-leather);
     border-radius: 4px;
-    font-family: 'Georgia', serif;
+    font-family: 'Georgia', var(--rpg-font-kr), serif;
     font-size: 14px;
     cursor: pointer;
     transition: background-image 0.2s, border-color 0.2s, box-shadow 0.2s;
@@ -416,7 +416,7 @@
 }
 
 .inventory-slot-label {
-    font-family: 'Georgia', serif;
+    font-family: 'Georgia', var(--rpg-font-kr), serif;
     font-size: 9px;
     color: rgba(212, 175, 55, 0.55);
     letter-spacing: 0.3px;
@@ -529,7 +529,7 @@
         0 4px 12px rgba(0, 0, 0, 0.5),
         0 0 0 1px rgba(112, 66, 20, 0.5);
     z-index: 100000;
-    font-family: 'Georgia', serif;
+    font-family: 'Georgia', var(--rpg-font-kr), serif;
     font-size: 14px;
 }
 

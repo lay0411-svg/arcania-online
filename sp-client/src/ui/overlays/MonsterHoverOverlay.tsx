@@ -124,32 +124,32 @@ export function MonsterHoverOverlay() {
                     }}
                 >
                     <div className="rpg-stat-item">
-                        <span className="rpg-stat-label">Health:</span>
+                        <span className="rpg-stat-label">체력:</span>
                         <span className="rpg-stat-value">{monsterInfo.hp}/{monsterInfo.maxHp}</span>
                     </div>
                     <div className="rpg-stat-item">
-                        <span className="rpg-stat-label">Damage:</span>
+                        <span className="rpg-stat-label">공격력:</span>
                         <span className="rpg-stat-value">{monsterInfo.damage}</span>
                     </div>
                     <div className="rpg-stat-item">
-                        <span className="rpg-stat-label">Movement speed:</span>
+                        <span className="rpg-stat-label">이동 속도:</span>
                         <span className="rpg-stat-value">{monsterInfo.movementSpeed}</span>
                     </div>
                     <div className="rpg-stat-item">
-                        <span className="rpg-stat-label">Attack speed:</span>
+                        <span className="rpg-stat-label">공격 속도:</span>
                         <span className="rpg-stat-value">{monsterInfo.attackSpeed}</span>
                     </div>
                     <div className="rpg-stat-item">
-                        <span className="rpg-stat-label">Attack type:</span>
-                        <span className="rpg-stat-value">{ATTACK_TYPE_LABELS[monsterInfo.attackType] ?? 'Unknown'}</span>
+                        <span className="rpg-stat-label">공격 방식:</span>
+                        <span className="rpg-stat-value">{ATTACK_TYPE_LABELS[monsterInfo.attackType] ?? '알 수 없음'}</span>
                     </div>
                     <div className="rpg-stat-item">
-                        <span className="rpg-stat-label">Follow distance:</span>
-                        <span className="rpg-stat-value">{monsterInfo.followDistance} cells</span>
+                        <span className="rpg-stat-label">추적 거리:</span>
+                        <span className="rpg-stat-value">{monsterInfo.followDistance}칸</span>
                     </div>
                     <div className="rpg-stat-item">
-                        <span className="rpg-stat-label">Attack distance:</span>
-                        <span className="rpg-stat-value">{monsterInfo.attackDistance} cells</span>
+                        <span className="rpg-stat-label">공격 거리:</span>
+                        <span className="rpg-stat-value">{monsterInfo.attackDistance}칸</span>
                     </div>
                 </div>
             </div>

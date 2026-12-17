@@ -66,21 +66,21 @@ export function InventoryItemHoverOverlay() {
                         textShadow: '1px 1px 2px rgba(0, 0, 0, 0.8)',
                     }}
                 >
-                    Item Info
+                    아이템 정보
                 </span>
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', padding: '8px 12px' }}>
                 <div className="rpg-stat-item">
-                    <span className="rpg-stat-label">Item name:</span>
+                    <span className="rpg-stat-label">아이템 이름:</span>
                     <span className="rpg-stat-value">{hoverInfo.itemName}</span>
                 </div>
                 <div className="rpg-stat-item">
-                    <span className="rpg-stat-label">Item type:</span>
+                    <span className="rpg-stat-label">아이템 종류:</span>
                     <span className="rpg-stat-value">{hoverInfo.itemType}</span>
                 </div>
                 {hoverInfo.appearanceGlowColor !== undefined && (
                     <div className="rpg-stat-item">
-                        <span className="rpg-stat-label">Appearance glow:</span>
+                        <span className="rpg-stat-label">외형 광채:</span>
                         <span className="rpg-stat-value" style={{ color: `#${hoverInfo.appearanceGlowColor.toString(16).padStart(6, '0')}` }}>
                             #{hoverInfo.appearanceGlowColor.toString(16).padStart(6, '0').toUpperCase()}
                         </span>
@@ -88,7 +88,7 @@ export function InventoryItemHoverOverlay() {
                 )}
                 {hoverInfo.appearanceGlareColor !== undefined && (
                     <div className="rpg-stat-item">
-                        <span className="rpg-stat-label">Appearance glare:</span>
+                        <span className="rpg-stat-label">외형 섬광:</span>
                         <span className="rpg-stat-value" style={{ color: `#${hoverInfo.appearanceGlareColor.toString(16).padStart(6, '0')}` }}>
                             #{hoverInfo.appearanceGlareColor.toString(16).padStart(6, '0').toUpperCase()}
                         </span>
@@ -96,7 +96,7 @@ export function InventoryItemHoverOverlay() {
                 )}
                 {hoverInfo.appearanceTintColor !== undefined && (
                     <div className="rpg-stat-item">
-                        <span className="rpg-stat-label">Appearance tint:</span>
+                        <span className="rpg-stat-label">외형 색조:</span>
                         <span className="rpg-stat-value" style={{ color: `#${hoverInfo.appearanceTintColor.toString(16).padStart(6, '0')}` }}>
                             #{hoverInfo.appearanceTintColor.toString(16).padStart(6, '0').toUpperCase()}
                         </span>
@@ -104,7 +104,7 @@ export function InventoryItemHoverOverlay() {
                 )}
                 {hoverInfo.inventoryTintColor !== undefined && (
                     <div className="rpg-stat-item">
-                        <span className="rpg-stat-label">Inventory tint:</span>
+                        <span className="rpg-stat-label">가방 색조:</span>
                         <span className="rpg-stat-value" style={{ color: `#${hoverInfo.inventoryTintColor.toString(16).padStart(6, '0')}` }}>
                             #{hoverInfo.inventoryTintColor.toString(16).padStart(6, '0').toUpperCase()}
                         </span>
@@ -112,28 +112,28 @@ export function InventoryItemHoverOverlay() {
                 )}
                 {hoverInfo.consumable && (
                     <div className="rpg-stat-item">
-                        <span className="rpg-stat-label">Consumable:</span>
-                        <span className="rpg-stat-value">true</span>
+                        <span className="rpg-stat-label">소모품:</span>
+                        <span className="rpg-stat-value">예</span>
                     </div>
                 )}
                 {hoverInfo.stackable && (
                     <div className="rpg-stat-item">
-                        <span className="rpg-stat-label">Quantity:</span>
+                        <span className="rpg-stat-label">수량:</span>
                         <span className="rpg-stat-value">{hoverInfo.quantity ?? 1}</span>
                     </div>
                 )}
                 {hoverInfo.gender !== undefined && (
                     <div className="rpg-stat-item">
-                        <span className="rpg-stat-label">Gender:</span>
-                        <span className="rpg-stat-value">{hoverInfo.gender.charAt(0).toUpperCase() + hoverInfo.gender.slice(1)}</span>
+                        <span className="rpg-stat-label">성별:</span>
+                        <span className="rpg-stat-value">{hoverInfo.gender === 'male' ? '남성' : '여성'}</span>
                     </div>
                 )}
                 <div className="rpg-stat-item">
-                    <span className="rpg-stat-label">Item ID:</span>
+                    <span className="rpg-stat-label">아이템 ID:</span>
                     <span className="rpg-stat-value">{hoverInfo.itemId}</span>
                 </div>
                 <div className="rpg-stat-item">
-                    <span className="rpg-stat-label">Item UID:</span>
+                    <span className="rpg-stat-label">아이템 UID:</span>
                     <span className="rpg-stat-value">{hoverInfo.itemUid}</span>
                 </div>
             </div>

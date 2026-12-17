@@ -25,7 +25,7 @@ export function CastDialog({
 
     return (
         <DraggableDialog
-            title="Cast Spell"
+            title="마법 시전"
             position={position}
             id="cast-dialog"
             zIndex={zIndex}
@@ -37,7 +37,7 @@ export function CastDialog({
         >
             <div style={{ display: 'flex', flexDirection: 'column', minHeight: 100 }}>
                 <div style={{ marginBottom: '8px' }}>
-                    <div className="rpg-section-title" style={{ marginBottom: '3px' }}>Spell</div>
+                    <div className="rpg-section-title" style={{ marginBottom: '3px' }}>마법</div>
                     <select
                         id="spell-select"
                         className="rpg-select"
@@ -55,7 +55,7 @@ export function CastDialog({
                 <div style={{ marginBottom: '8px' }}>
                     <RpgCheckbox
                         id="use-cast-animation"
-                        label="Use cast animation"
+                        label="시전 동작 사용"
                         checked={useCastAnimation}
                         onCheckedChange={(checked) => setUseCastAnimation(checked === true)}
                     />
@@ -69,7 +69,7 @@ export function CastDialog({
                             minWidth: '100px',
                         }}
                     >
-                        Cast
+                        시전
                     </RpgButton>
                 </div>
             </div>

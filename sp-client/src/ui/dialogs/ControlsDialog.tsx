@@ -57,70 +57,70 @@ export function ControlsDialog({
     };
 
     return (
-        <DraggableDialog title="Controls" position={position} id="main-dialog" zIndex={zIndex} onBringToFront={onBringToFront}>
+        <DraggableDialog title="메뉴" position={position} id="main-dialog" zIndex={zIndex} onBringToFront={onBringToFront}>
             <div>
                 <RpgButton onClick={toggleFullscreen}>
-                    {isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+                    {isFullscreen ? '전체 화면 종료' : '전체 화면'}
                 </RpgButton>
             </div>
             <div>
                 <RpgButton onClick={togglePlayerDialog}>
-                    Player
+                    캐릭터
                 </RpgButton>
             </div>
             <div>
                 <RpgButton onClick={toggleItemDialog}>
-                    Items
+                    아이템
                 </RpgButton>
             </div>
             <div>
                 <RpgButton onClick={toggleInventoryDialog}>
-                    Inventory
+                    가방
                 </RpgButton>
             </div>
             <div>
                 <RpgButton onClick={toggleMonsterDialog}>
-                    Monsters
+                    몬스터
                 </RpgButton>
             </div>
             <div>
                 <RpgButton onClick={toggleNPCDialog}>
-                    NPCs
+                    NPC
                 </RpgButton>
             </div>
             <div>
                 <RpgButton onClick={toggleEffectDialog}>
-                    Effects
+                    이펙트
                 </RpgButton>
             </div>
             <div>
                 <RpgButton onClick={toggleCastDialog}>
-                    Spells
+                    마법
                 </RpgButton>
             </div>
             <div>
                 <RpgButton onClick={toggleMapDialog}>
-                    Maps
+                    지도
                 </RpgButton>
             </div>
             <div>
                 <RpgButton onClick={toggleCameraDialog}>
-                    Camera
+                    카메라
                 </RpgButton>
             </div>
             <div>
                 <RpgButton onClick={toggleMinimapDialog} disabled={!minimapAvailable}>
-                    Minimap
+                    미니맵
                 </RpgButton>
             </div>
             <div>
                 <RpgButton onClick={toggleSoundDialog}>
-                    Sound
+                    사운드
                 </RpgButton>
             </div>
             <div>
                 <RpgButton onClick={handleLogOut}>
-                    Log Out
+                    로그아웃
                 </RpgButton>
             </div>
             {/* {spriteFrameMap.get('sprite-mmantle04-6-0') && (
