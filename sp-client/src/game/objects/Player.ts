@@ -588,6 +588,17 @@ export class Player extends GameObject {
     }
 
     /**
+     * Returns true while the player is in a damage/stun lock state where a new move command
+     * must not interrupt the hit animation (used by auto battle to wait its turn).
+     */
+    public isInDamageState(): boolean {
+        return this.currentState === PlayerState.TakeDamage ||
+            this.currentState === PlayerState.TakeDamageOnMove ||
+            this.currentState === PlayerState.TakeDamageWithKnockback ||
+            this.isStunlocked();
+    }
+
+    /**
      * Returns true when a spell is pending (either in Cast, CastReady, immediate targeting mode, or queued while moving).
      */
     public hasPendingSpell(): boolean {

@@ -38,6 +38,7 @@ import { appStore, setCursorSpriteKey } from './ui/store/App.store';
 import { CURSOR_GRAB_1, CURSOR_GRAB_2 } from './constants/SpriteKeys';
 import { deathDialogStore } from './ui/store/DeathDialog.store';
 import { TouchControls } from './ui/overlays/TouchControls';
+import { AutoCombatButton } from './ui/overlays/AutoCombatButton';
 import { isMobileDevice, isTouchDevice } from './utils/DeviceProfile';
 
 const DIALOG_STACK_POSITION = { x: DIALOG_START_X, y: DIALOG_START_Y };
@@ -719,6 +720,7 @@ function App()
                 )}
 
                 {isMapLoaded && isTouchUi && <TouchControls />}
+                {isMapLoaded && !isTouchUi && <AutoCombatButton />}
             </div>
         </DndContext>
     )

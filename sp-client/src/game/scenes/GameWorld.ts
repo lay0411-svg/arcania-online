@@ -20,11 +20,24 @@ import {
     MAP_OBJECT_COLLISION_RADIUS_CELLS,
     MONSTER_HOVER_OVERLAY_ANCHOR_OFFSET_Y,
     MONSTER_PLACEHOLDER_SPRITE,
+    AUTO_COMBAT_THINK_INTERVAL_MS,
+    AUTO_COMBAT_MANUAL_YIELD_MS,
+    AUTO_COMBAT_MAX_CHASE_DISTANCE,
+    AUTO_COMBAT_UNREACHABLE_SKIP_MS,
 } from '../../Config';
 import { InputManager } from '../../utils/InputManager';
 import { CameraManager } from '../../utils/CameraManager';
 import { getMusicManager, getGameStateManager, getLootManager, setDebugModeEnabled, setDisplayLargeItemsEnabled, setSoundManager } from '../../utils/RegistryUtils';
-import { playerDialogStore } from '../../ui/store/PlayerDialog.store';
+import { playerDialogStore, setAttackMode } from '../../ui/store/PlayerDialog.store';
+import { resetAutoCombatState } from '../../ui/store/AutoCombat.store';
+import {
+    FIELD_MONSTER_MAX_SPAWN_DISTANCE,
+    FIELD_MONSTER_MIN_SPAWN_DISTANCE,
+    FIELD_MONSTER_RESPAWN_MAX_DELAY_MS,
+    FIELD_MONSTER_RESPAWN_MIN_DELAY_MS,
+    FIELD_MONSTER_TARGET_COUNT,
+    FIELD_MONSTER_TEMPLATES,
+} from '../../constants/FieldMonsters';
 import { MapManager } from '../../utils/MapManager';
 import { clearTilePackCache, ensureMapTilePacksLoaded, prepareMapForGameWorld, rebuildMobileMapTilesStreaming, shouldLoadMapAssetsOnDemand, usesStreamingMobileMapBuilder } from '../../utils/MapAssets';
 import { collectEquippedItemAppearanceSpriteBasenamesForPrefetch, loadPlayerItemAppearanceOnDemand } from '../../utils/ItemAssets';
@@ -83,6 +96,7 @@ import {
     NATIVE_OVERLAY_MAP_LOADING_SHOWN,
     IN_UI_TOUCH_MOVE,
     IN_UI_TOUCH_ATTACK,
+    IN_UI_TOGGLE_AUTO_COMBAT,
 } from '../../constants/EventNames';
 import { AttackType, CastSpellEvent, Gender, MonsterAttackPlayerEvent, MonsterHoverInfo, SummonMonsterEvent, SummonNPCEvent } from '../../Types';
 import type { Effect } from '../../constants/Items';
@@ -143,6 +157,30 @@ export class GameWorld extends Scene {
     /** Logs the first accepted touch movement command after each joystick press */
     private touchMoveLogged = false;
 
+    // ---- Auto battle (AUTO) state ----
+    /** Whether the AUTO toggle is active (continues until toggled off). */
+    private autoCombat = false;
+    /** Scene time until which auto battle yields after manual player input. */
+    private autoCombatResumeAt = 0;
+    /** Scene time of the next auto battle think step (throttles attack/move commands). */
+    private nextAutoCombatThink = 0;
+    /** Monster ID currently targeted by auto battle (for change detection/logging only). */
+    private autoCombatTargetId: number | undefined = undefined;
+    /** Remaining waypoints (adjacent cells) of the current auto battle walk path. */
+    private autoCombatPath: Array<{ x: number; y: number }> = [];
+    /** Monster ID the current auto battle path was computed for. */
+    private autoCombatPathTargetId: number | undefined = undefined;
+    /** Scene time of the next path recompute while chasing a moving monster. */
+    private autoCombatPathRecomputeAt = 0;
+    /** Monster ID -> scene time until which auto battle skips it (no path found). */
+    private autoCombatSkippedIds: Map<number, number> = new Map();
+
+    // ---- Default field monster state ----
+    /** IDs of monsters spawned automatically as field monsters (eligible for respawn). */
+    private fieldMonsterIds: Set<number> = new Set();
+    /** Scene times when pending field monster respawns are due. */
+    private pendingFieldRespawns: number[] = [];
+
     constructor() {
         super('GameWorld');
         this.soundManager = new SoundManager(this);
@@ -154,6 +192,17 @@ export class GameWorld extends Scene {
         this.initializationStarted = false;
         this.framesUntilOverlayRemoval = 0;
         this.loadingMap = true;
+        this.autoCombat = false;
+        resetAutoCombatState();
+        this.autoCombatResumeAt = 0;
+        this.nextAutoCombatThink = 0;
+        this.autoCombatTargetId = undefined;
+        this.autoCombatPath = [];
+        this.autoCombatPathTargetId = undefined;
+        this.autoCombatPathRecomputeAt = 0;
+        this.autoCombatSkippedIds.clear();
+        this.fieldMonsterIds.clear();
+        this.pendingFieldRespawns = [];
 
         this.weatherManager = new WeatherManager(this, this.soundManager);
         this.weatherManager.setWeather(mapDialogStore.state.weather);
@@ -171,6 +220,7 @@ export class GameWorld extends Scene {
         this.setupLootEventListeners();
         this.setupInputManager();
         this.setupTouchControlListeners();
+        this.setupAutoCombatListener();
         this.setupCameraStatsUpdateInterval();
 
         this.events.on('shutdown', () => {
@@ -217,6 +267,10 @@ export class GameWorld extends Scene {
             monster.update(delta);
         }
 
+        // Keep the field populated and drive auto battle (AUTO)
+        this.updateFieldMonsterRespawns();
+        this.updateAutoCombat();
+
         // Update weather (rain particles, sound)
         if (this.weatherManager && this.cameras?.main) {
             const cam = this.cameras.main;
@@ -238,8 +292,20 @@ export class GameWorld extends Scene {
         this.touchMove = { active: false, dx: 0, dy: 0 };
         this.touchAttackQueued = false;
         this.touchMoveLogged = false;
+        this.autoCombat = false;
+        this.autoCombatResumeAt = 0;
+        this.nextAutoCombatThink = 0;
+        this.autoCombatTargetId = undefined;
+        this.autoCombatPath = [];
+        this.autoCombatPathTargetId = undefined;
+        this.autoCombatPathRecomputeAt = 0;
+        this.autoCombatSkippedIds.clear();
+        this.fieldMonsterIds.clear();
+        this.pendingFieldRespawns = [];
+        resetAutoCombatState();
         EventBus.off(IN_UI_TOUCH_MOVE, this.boundTouchMoveHandler);
         EventBus.off(IN_UI_TOUCH_ATTACK, this.boundTouchAttackHandler);
+        EventBus.off(IN_UI_TOGGLE_AUTO_COMBAT);
         if (this.updateInterval) {
             clearInterval(this.updateInterval);
             this.updateInterval = undefined;
@@ -438,6 +504,7 @@ export class GameWorld extends Scene {
 
             // When holding over a monster: attack when in range (ignore dead monsters)
             if (monster && !monster.getIsDead()) {
+                this.yieldAutoCombat();
                 this.player.attack(monster);
                 if (this.player.isAttacking() || this.player.isInBowStance()) {
                     return;
@@ -456,6 +523,7 @@ export class GameWorld extends Scene {
 
             // Not over monster: move towards cursor (throttled)
             if (inputManager.canAcceptMovementCommand()) {
+                this.yieldAutoCombat();
                 const camera = this.cameras.main;
                 const worldPixelX = pointer.x + camera.scrollX;
                 const worldPixelY = pointer.y + camera.scrollY;
@@ -795,85 +863,7 @@ export class GameWorld extends Scene {
                 return;
             }
 
-            // Get monster data to retrieve sounds
-            const monsterData = MONSTERS.find(monster => monster.spriteName === data.spriteName);
-
-            if (!monsterData) {
-                console.warn(`[GameWorld] Cannot summon monster: unknown sprite ${data.spriteName}`);
-                return;
-            }
-
-            // Generate unique monster ID
-            const monsterId = this.nextMonsterId++;
-
-            const lazyMonsterAssets = shouldLoadMonsterAssetsOnDemand();
-            const concreteAssetsReady = !lazyMonsterAssets || areMonsterAssetsLoaded(this, data.spriteName);
-            const visualSpriteName = concreteAssetsReady ? data.spriteName : MONSTER_PLACEHOLDER_SPRITE;
-            const visualTemplate = concreteAssetsReady ? monsterData : getMonsterData(MONSTER_PLACEHOLDER_SPRITE);
-            if (!visualTemplate) {
-                console.warn(`[GameWorld] Cannot summon monster: missing placeholder sprite '${MONSTER_PLACEHOLDER_SPRITE}'`);
-                return;
-            }
-
-            // Create new monster at the movable location
-            try {
-                const monster = new Monster(this, {
-                    x: movableLocation.x,
-                    y: movableLocation.y,
-                    spriteName: visualSpriteName,
-                    displayName: monsterData.name,
-                    direction: data.direction,
-                    hp: data.health,
-                    maxHp: data.health,
-                    attackDamage: data.damage,
-                    soundManager: this.soundManager,
-                    map,
-                    states: visualTemplate.states,
-                    movementSpeed: data.movementSpeed,
-                    attackSpeed: data.attackSpeed,
-                    player: this.player,
-                    playerIsDead: this.player?.getIsDead() ?? false,
-                    followDistance: data.followDistance,
-                    attackDistance: data.attackDistance,
-                    attackType: data.attackType,
-                    corpseDecayTime: visualTemplate.corpseDecayTime,
-                    monsterId,
-                    temporalCoefficient: visualTemplate.temporalCoefficient,
-                    shadow: visualTemplate.shadow,
-                    opacity: visualTemplate.opacity,
-                    height: visualTemplate.height,
-                    bowAttack: visualTemplate.bowAttack,
-                    transparency: data.transparency,
-                    chilledEffect: data.chilledEffect,
-                    berserkedEffect: data.berserkedEffect,
-                });
-
-                this.monsters.push(monster);
-                if (!concreteAssetsReady) {
-                    loadMonsterAssetsOnDemand(this, data.spriteName)
-                        .then(() => {
-                            const currentMonster = this.monsters.find((entry) => entry.getMonsterId() === monsterId);
-                            if (!currentMonster) {
-                                return;
-                            }
-                            currentMonster.applyLoadedMonsterAssets({
-                                spriteName: data.spriteName,
-                                states: monsterData.states,
-                                shadow: monsterData.shadow,
-                                height: monsterData.height,
-                            });
-                        })
-                        .catch((error) => {
-                            console.error(`[GameWorld] Failed to lazy-load monster assets for '${data.spriteName}' (id=${monsterId})`, error);
-                        });
-                }
-                console.log(`[GameWorld] Summoned ${data.spriteName} (ID: ${monsterId}) at (${movableLocation.x}, ${movableLocation.y}) with speed ${data.movementSpeed}, attack speed ${data.attackSpeed}, follow distance ${data.followDistance}, attack distance ${data.attackDistance}`);
-            } catch (error) {
-                console.error(
-                    `[GameWorld] Failed to summon monster '${data.spriteName}' (id=${monsterId})`,
-                    error,
-                );
-            }
+            this.createMonsterAt(data, movableLocation);
         });
 
         // Listen for summon NPC events from React
@@ -918,6 +908,105 @@ export class GameWorld extends Scene {
             this.npcs.push(npc);
             console.log(`[GameWorld] Summoned NPC ${data.spriteName} (ID: ${npcId}) at (${movableLocation.x}, ${movableLocation.y})`);
         });
+    }
+
+    /**
+     * Creates one Monster instance at the given world cell, lazily loading its sprite/sounds
+     * on low-memory profiles. Used by both the manual summon dialog and the default field spawner.
+     */
+    private createMonsterAt(
+        data: SummonMonsterEvent,
+        location: { x: number; y: number },
+        displayNameOverride?: string,
+    ): Monster | undefined {
+        if (!this.player) {
+            console.warn('[GameWorld] Cannot summon monster: player not found');
+            return undefined;
+        }
+
+        const map = this.getCurrentMap();
+
+        // Get monster data to retrieve sounds
+        const monsterData = MONSTERS.find(monster => monster.spriteName === data.spriteName);
+
+        if (!monsterData) {
+            console.warn(`[GameWorld] Cannot summon monster: unknown sprite ${data.spriteName}`);
+            return undefined;
+        }
+
+        // Generate unique monster ID
+        const monsterId = this.nextMonsterId++;
+
+        const lazyMonsterAssets = shouldLoadMonsterAssetsOnDemand();
+        const concreteAssetsReady = !lazyMonsterAssets || areMonsterAssetsLoaded(this, data.spriteName);
+        const visualSpriteName = concreteAssetsReady ? data.spriteName : MONSTER_PLACEHOLDER_SPRITE;
+        const visualTemplate = concreteAssetsReady ? monsterData : getMonsterData(MONSTER_PLACEHOLDER_SPRITE);
+        if (!visualTemplate) {
+            console.warn(`[GameWorld] Cannot summon monster: missing placeholder sprite '${MONSTER_PLACEHOLDER_SPRITE}'`);
+            return undefined;
+        }
+
+        // Create new monster at the movable location
+        try {
+            const monster = new Monster(this, {
+                x: location.x,
+                y: location.y,
+                spriteName: visualSpriteName,
+                displayName: displayNameOverride ?? monsterData.name,
+                direction: data.direction,
+                hp: data.health,
+                maxHp: data.health,
+                attackDamage: data.damage,
+                soundManager: this.soundManager,
+                map,
+                states: visualTemplate.states,
+                movementSpeed: data.movementSpeed,
+                attackSpeed: data.attackSpeed,
+                player: this.player,
+                playerIsDead: this.player?.getIsDead() ?? false,
+                followDistance: data.followDistance,
+                attackDistance: data.attackDistance,
+                attackType: data.attackType,
+                corpseDecayTime: visualTemplate.corpseDecayTime,
+                monsterId,
+                temporalCoefficient: visualTemplate.temporalCoefficient,
+                shadow: visualTemplate.shadow,
+                opacity: visualTemplate.opacity,
+                height: visualTemplate.height,
+                bowAttack: visualTemplate.bowAttack,
+                transparency: data.transparency,
+                chilledEffect: data.chilledEffect,
+                berserkedEffect: data.berserkedEffect,
+            });
+
+            this.monsters.push(monster);
+            if (!concreteAssetsReady) {
+                loadMonsterAssetsOnDemand(this, data.spriteName)
+                    .then(() => {
+                        const currentMonster = this.monsters.find((entry) => entry.getMonsterId() === monsterId);
+                        if (!currentMonster) {
+                            return;
+                        }
+                        currentMonster.applyLoadedMonsterAssets({
+                            spriteName: data.spriteName,
+                            states: monsterData.states,
+                            shadow: monsterData.shadow,
+                            height: monsterData.height,
+                        });
+                    })
+                    .catch((error) => {
+                        console.error(`[GameWorld] Failed to lazy-load monster assets for '${data.spriteName}' (id=${monsterId})`, error);
+                    });
+            }
+            console.log(`[GameWorld] Summoned ${data.spriteName} (ID: ${monsterId}) at (${location.x}, ${location.y}) with speed ${data.movementSpeed}, attack speed ${data.attackSpeed}, follow distance ${data.followDistance}, attack distance ${data.attackDistance}`);
+            return monster;
+        } catch (error) {
+            console.error(
+                `[GameWorld] Failed to summon monster '${data.spriteName}' (id=${monsterId})`,
+                error,
+            );
+            return undefined;
+        }
     }
 
     private setupNPCEventListeners(): void {
@@ -992,7 +1081,12 @@ export class GameWorld extends Scene {
             const monsterIndex = this.monsters.findIndex(m => m.getMonsterId() === data.monsterId);
             if (monsterIndex !== -1) {
                 const monster = this.monsters[monsterIndex];
-                console.log(`[GameWorld] Monster ${data.monsterId} died, removing from game`);
+                const wasFieldMonster = this.fieldMonsterIds.delete(data.monsterId);
+                console.log(`[GameWorld] Monster ${data.monsterId} (${monster.getDisplayName()}) died, removing from game`);
+
+                if (this.autoCombatTargetId === data.monsterId) {
+                    this.autoCombatTargetId = undefined;
+                }
 
                 // Clear player's attack target if it was this monster
                 if (this.player && this.player.getAttackTarget() === monster) {
@@ -1002,6 +1096,11 @@ export class GameWorld extends Scene {
                 // Destroy monster and remove from list
                 monster.destroy();
                 this.monsters.splice(monsterIndex, 1);
+
+                // Keep the field populated: replace a vanished default field monster shortly after
+                if (wasFieldMonster) {
+                    this.scheduleFieldMonsterRespawn();
+                }
             }
         });
 
@@ -1231,6 +1330,7 @@ export class GameWorld extends Scene {
                     }
                     const monster = this.getMonsterUnderPointer(pointer);
                     if (monster) {
+                        this.yieldAutoCombat();
                         this.player.attack(monster);
                     }
                 } else if (pointer.rightButtonDown() && this.player) {
@@ -1242,6 +1342,7 @@ export class GameWorld extends Scene {
                         this.player.onRightClick();
                         return;
                     }
+                    this.yieldAutoCombat();
                     this.player.cancelMovement();
                 }
             },
@@ -1258,6 +1359,7 @@ export class GameWorld extends Scene {
                 }
                 const monster = this.getMonsterUnderPointer(pointer);
                 if (monster && !monster.getIsDead()) {
+                    this.yieldAutoCombat();
                     this.player.attack(monster);
                     if (getDistance(
                         this.player.getWorldX(),
@@ -1287,6 +1389,7 @@ export class GameWorld extends Scene {
                 }
                 if (distanceToDest < 2) {
                     // If player is moving towards adjacent cell, stop the movement, instead of trying to find pathfinded route
+                    this.yieldAutoCombat();
                     this.player.cancelMovement();
                     return;
                 }
@@ -1298,6 +1401,7 @@ export class GameWorld extends Scene {
                         destY = movableLocation.y;
                     }
                 }
+                this.yieldAutoCombat();
                 this.player.setDestination(destX, destY, false);
             }
         });
@@ -1316,7 +1420,10 @@ export class GameWorld extends Scene {
             dx: Number.isFinite(payload?.dx) ? (payload!.dx as number) : 0,
             dy: Number.isFinite(payload?.dy) ? (payload!.dy as number) : 0,
         };
-        if (!this.touchMove.active) {
+        if (this.touchMove.active) {
+            // Manual joystick input always wins: pause auto battle briefly then resume.
+            this.yieldAutoCombat();
+        } else {
             this.touchMoveLogged = false;
         }
     };
@@ -1419,6 +1526,399 @@ export class GameWorld extends Scene {
             }
         }
         console.log(`[GameWorld] Touch attack: target at (${nearest.getWorldX()}, ${nearest.getWorldY()}), distance ${nearestDistance}`);
+    }
+
+    private setupAutoCombatListener(): void {
+        EventBus.on(IN_UI_TOGGLE_AUTO_COMBAT, (enabled: boolean) => {
+            if (enabled) {
+                this.startAutoCombat();
+            } else {
+                this.stopAutoCombat();
+            }
+        });
+    }
+
+    /** Enables auto battle: forces combat mode on and starts hunting the nearest living monster. */
+    private startAutoCombat(): void {
+        this.autoCombat = true;
+        this.autoCombatResumeAt = 0;
+        this.nextAutoCombatThink = 0;
+        this.autoCombatTargetId = undefined;
+        this.autoCombatPath = [];
+        this.autoCombatPathTargetId = undefined;
+        this.autoCombatPathRecomputeAt = 0;
+        this.autoCombatSkippedIds.clear();
+        setAttackMode(true);
+        console.log('[AutoCombat] ON');
+    }
+
+    /** Disables auto battle immediately, stopping auto movement and clearing the attack target. */
+    private stopAutoCombat(): void {
+        const wasOn = this.autoCombat;
+        this.autoCombat = false;
+        this.autoCombatResumeAt = 0;
+        this.nextAutoCombatThink = 0;
+        this.autoCombatTargetId = undefined;
+        this.autoCombatPath = [];
+        this.autoCombatPathTargetId = undefined;
+        this.autoCombatPathRecomputeAt = 0;
+        this.autoCombatSkippedIds.clear();
+        if (this.player && !this.player.isAttacking() && !this.player.isInBowStance()) {
+            this.player.clearAttackTarget();
+            if (this.player.getIsMoving()) {
+                this.player.cancelMovement();
+            }
+        }
+        resetAutoCombatState();
+        if (wasOn) {
+            console.log('[AutoCombat] OFF');
+        }
+    }
+
+    /**
+     * Temporarily pauses auto battle when the player manually moves/attacks so manual input
+     * always wins; auto battle resumes after a short pause.
+     */
+    private yieldAutoCombat(): void {
+        if (!this.autoCombat) {
+            return;
+        }
+        const now = this.time.now;
+        if (this.autoCombatResumeAt <= now) {
+            console.log('[AutoCombat] Yielding to manual input');
+        }
+        this.autoCombatResumeAt = now + AUTO_COMBAT_MANUAL_YIELD_MS;
+        if (this.player && !this.player.isAttacking() && !this.player.isInBowStance()) {
+            this.player.clearAttackTarget();
+        }
+    }
+
+    /**
+     * Auto battle think step: picks the nearest living reachable monster, walks into attack
+     * range along a BFS waypoint path using the normal movement commands, attacks automatically,
+     * and moves on to the next monster after a kill.
+     */
+    private updateAutoCombat(): void {
+        if (!this.autoCombat || this.loadingMap || !this.player) {
+            return;
+        }
+        if (this.player.getIsDead()) {
+            this.stopAutoCombat();
+            return;
+        }
+        const now = this.time.now;
+        if (this.autoCombatResumeAt > 0 && now >= this.autoCombatResumeAt) {
+            this.autoCombatResumeAt = 0;
+            this.nextAutoCombatThink = 0;
+            console.log('[AutoCombat] Resumed after manual input');
+        }
+        if (now < this.autoCombatResumeAt || now < this.nextAutoCombatThink) {
+            return;
+        }
+        if (this.player.isCasting() || this.player.isCastReady() || this.player.hasPendingSpell() ||
+            this.castManager?.getPendingEffectKey() || this.player.isInDamageState()) {
+            return;
+        }
+        this.nextAutoCombatThink = now + AUTO_COMBAT_THINK_INTERVAL_MS;
+
+        const playerWorldX = this.player.getWorldX();
+        const playerWorldY = this.player.getWorldY();
+        let target: Monster | undefined;
+        let nearestDistance = Infinity;
+        for (const monster of this.monsters) {
+            if (monster.getIsDead()) {
+                continue;
+            }
+            const monsterId = monster.getMonsterId();
+            const skipUntil = this.autoCombatSkippedIds.get(monsterId);
+            if (skipUntil !== undefined) {
+                if (skipUntil > now) {
+                    continue;
+                }
+                this.autoCombatSkippedIds.delete(monsterId);
+            }
+            const distance = getDistance(playerWorldX, playerWorldY, monster.getWorldX(), monster.getWorldY());
+            if (distance <= AUTO_COMBAT_MAX_CHASE_DISTANCE && distance < nearestDistance) {
+                nearestDistance = distance;
+                target = monster;
+            }
+        }
+        if (!target) {
+            this.autoCombatTargetId = undefined;
+            this.autoCombatPath = [];
+            // Retry previously unreachable monsters on the next evaluation cycle.
+            if (this.autoCombatSkippedIds.size > 0) {
+                this.autoCombatSkippedIds.clear();
+            }
+            return;
+        }
+
+        const targetId = target.getMonsterId();
+        if (this.autoCombatTargetId !== targetId) {
+            this.autoCombatTargetId = targetId;
+            this.autoCombatPath = [];
+            this.autoCombatPathTargetId = undefined;
+            this.autoCombatPathRecomputeAt = 0;
+            console.log(`[AutoCombat] Target: ${target.getDisplayName()} (id=${targetId}) distance=${nearestDistance}`);
+        }
+
+        if (nearestDistance <= this.player.getAttackRange()) {
+            this.autoCombatPath = [];
+            this.player.attack(target);
+            return;
+        }
+
+        // Out of range: keep the target marked so processMovement attacks on arrival.
+        this.player.attack(target);
+        if (this.player.isAttacking() || this.player.isInBowStance()) {
+            return;
+        }
+
+        // Compute (or refresh) the walk path towards the monster's current cell.
+        const needsPath = this.autoCombatPath.length === 0 ||
+            this.autoCombatPathTargetId !== targetId ||
+            now >= this.autoCombatPathRecomputeAt;
+        if (needsPath) {
+            const path = this.findGridPath(playerWorldX, playerWorldY, target.getWorldX(), target.getWorldY());
+            if (!path) {
+                console.log(`[AutoCombat] No path to ${target.getDisplayName()} (id=${targetId}), trying another target`);
+                this.autoCombatSkippedIds.set(targetId, now + AUTO_COMBAT_UNREACHABLE_SKIP_MS);
+                this.autoCombatTargetId = undefined;
+                this.autoCombatPath = [];
+                this.autoCombatPathTargetId = undefined;
+                return;
+            }
+            this.autoCombatPath = path;
+            this.autoCombatPathTargetId = targetId;
+            this.autoCombatPathRecomputeAt = now + 500;
+        }
+
+        // Drop waypoints already reached (worldX/worldY update immediately when a step starts).
+        while (this.autoCombatPath.length > 0 &&
+            this.autoCombatPath[0].x === playerWorldX && this.autoCombatPath[0].y === playerWorldY) {
+            this.autoCombatPath.shift();
+        }
+        const nextCell = this.autoCombatPath[0];
+        if (nextCell) {
+            this.player.setDestination(nextCell.x, nextCell.y, false);
+        } else {
+            this.player.setDestination(target.getWorldX(), target.getWorldY(), false);
+        }
+    }
+
+    /**
+     * Breadth-first search over movable tiles (8-directional, occupancy ignored so moving
+     * monsters do not invalidate the path). Returns the cell path after the start cell,
+     * or undefined when the goal is unreachable.
+     */
+    private findGridPath(startX: number, startY: number, goalX: number, goalY: number, maxNodes = 6000): Array<{ x: number; y: number }> | undefined {
+        if (startX === goalX && startY === goalY) {
+            return [];
+        }
+        const map = this.getCurrentMap();
+        const keyOf = (x: number, y: number) => `${x},${y}`;
+        const dirs = [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]];
+        const startKey = keyOf(startX, startY);
+        const goalKey = keyOf(goalX, goalY);
+        const cameFrom = new Map<string, string>([[startKey, '']]);
+        const queue: number[] = [startX, startY];
+        let head = 0;
+        let visited = 0;
+        let found = false;
+        while (head < queue.length && visited < maxNodes && !found) {
+            const x = queue[head++];
+            const y = queue[head++];
+            visited++;
+            for (const [dx, dy] of dirs) {
+                const nx = x + dx;
+                const ny = y + dy;
+                if (nx < 0 || ny < 0 || nx >= map.sizeX || ny >= map.sizeY) {
+                    continue;
+                }
+                const key = keyOf(nx, ny);
+                if (cameFrom.has(key)) {
+                    continue;
+                }
+                const tile = map.getTile(nx, ny);
+                if (!tile || !tile.isMoveAllowed || tile.isTeleport) {
+                    continue;
+                }
+                cameFrom.set(key, keyOf(x, y));
+                if (key === goalKey) {
+                    found = true;
+                    break;
+                }
+                queue.push(nx, ny);
+            }
+        }
+        if (!found) {
+            return undefined;
+        }
+        const path: Array<{ x: number; y: number }> = [];
+        let cur = goalKey;
+        while (cur && cur !== startKey) {
+            const [cx, cy] = cur.split(',').map(Number);
+            path.push({ x: cx, y: cy });
+            cur = cameFrom.get(cur) ?? '';
+        }
+        path.reverse();
+        return path;
+    }
+
+    /**
+     * Collects cells reachable from the player over movable tiles within `maxSteps` steps.
+     * Used to keep default field monsters spawnable on walkable terrain.
+     */
+    private collectReachableCells(startX: number, startY: number, maxSteps: number): Set<string> {
+        const map = this.getCurrentMap();
+        const dirs = [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]];
+        const reachable = new Set<string>([`${startX},${startY}`]);
+        const queue: Array<[number, number, number]> = [[startX, startY, 0]];
+        let head = 0;
+        while (head < queue.length) {
+            const [x, y, steps] = queue[head++];
+            if (steps >= maxSteps) {
+                continue;
+            }
+            for (const [dx, dy] of dirs) {
+                const nx = x + dx;
+                const ny = y + dy;
+                if (nx < 0 || ny < 0 || nx >= map.sizeX || ny >= map.sizeY) {
+                    continue;
+                }
+                const key = `${nx},${ny}`;
+                if (reachable.has(key)) {
+                    continue;
+                }
+                const tile = map.getTile(nx, ny);
+                if (!tile || !tile.isMoveAllowed || tile.isTeleport) {
+                    continue;
+                }
+                reachable.add(key);
+                queue.push([nx, ny, steps + 1]);
+            }
+        }
+        return reachable;
+    }
+
+    // ---- Default field monsters ----
+
+    /** Spawns the initial default field monsters around the player after the map has loaded. */
+    private spawnInitialFieldMonsters(): void {
+        if (!this.player || this.loadingMap) {
+            return;
+        }
+        let spawned = 0;
+        for (let i = 0; i < FIELD_MONSTER_TARGET_COUNT; i++) {
+            if (this.spawnOneFieldMonster()) {
+                spawned++;
+            }
+        }
+        console.log(`[GameWorld] Field monsters ready: ${spawned}/${FIELD_MONSTER_TARGET_COUNT}`);
+    }
+
+    /** Spawns one field monster at a free movable cell 5-14 tiles from the player. */
+    private spawnOneFieldMonster(): Monster | undefined {
+        if (!this.player) {
+            return undefined;
+        }
+        const location = this.findFieldMonsterSpawnLocation();
+        if (!location) {
+            console.warn('[GameWorld] No movable spawn location found for field monster');
+            return undefined;
+        }
+        const template = FIELD_MONSTER_TEMPLATES[Phaser.Math.Between(0, FIELD_MONSTER_TEMPLATES.length - 1)];
+        const data: SummonMonsterEvent = {
+            spriteName: template.spriteName,
+            direction: Direction.South,
+            health: template.health,
+            damage: template.damage,
+            movementSpeed: template.movementSpeed,
+            attackSpeed: template.attackSpeed,
+            followDistance: template.followDistance,
+            attackDistance: template.attackDistance,
+            attackType: template.attackType,
+        };
+        const monster = this.createMonsterAt(data, location, template.name);
+        if (monster) {
+            this.fieldMonsterIds.add(monster.getMonsterId());
+        }
+        return monster;
+    }
+
+    /**
+     * Finds a random free movable cell 5-14 cells (Chebyshev distance) from the player.
+     * Falls back to a closer ring on cramped maps.
+     */
+    private findFieldMonsterSpawnLocation(): { x: number; y: number } | undefined {
+        if (!this.player) {
+            return undefined;
+        }
+        const map = this.getCurrentMap();
+        const playerWorldX = this.player.getWorldX();
+        const playerWorldY = this.player.getWorldY();
+        // Only spawn on cells the player can actually walk to (avoids unreachable islands/across water).
+        const reachable = this.collectReachableCells(playerWorldX, playerWorldY, 24);
+
+        const collect = (minDistance: number, maxDistance: number): Array<{ x: number; y: number }> => {
+            const candidates: Array<{ x: number; y: number }> = [];
+            const minX = Math.max(0, playerWorldX - maxDistance);
+            const maxX = Math.min(map.sizeX - 1, playerWorldX + maxDistance);
+            const minY = Math.max(0, playerWorldY - maxDistance);
+            const maxY = Math.min(map.sizeY - 1, playerWorldY + maxDistance);
+            for (let y = minY; y <= maxY; y++) {
+                for (let x = minX; x <= maxX; x++) {
+                    const distance = getDistance(playerWorldX, playerWorldY, x, y);
+                    if (distance < minDistance || distance > maxDistance) {
+                        continue;
+                    }
+                    if (!reachable.has(`${x},${y}`)) {
+                        continue;
+                    }
+                    const tile = map.getTile(x, y);
+                    if (tile && tile.isMoveAllowed && !tile.occupiedByGameObject && !tile.isTeleport) {
+                        candidates.push({ x, y });
+                    }
+                }
+            }
+            return candidates;
+        };
+
+        let candidates = collect(FIELD_MONSTER_MIN_SPAWN_DISTANCE, FIELD_MONSTER_MAX_SPAWN_DISTANCE);
+        if (candidates.length === 0) {
+            candidates = collect(2, FIELD_MONSTER_MAX_SPAWN_DISTANCE);
+        }
+        if (candidates.length === 0) {
+            return undefined;
+        }
+        return candidates[Phaser.Math.Between(0, candidates.length - 1)];
+    }
+
+    /** Queues one field monster respawn 5-8 seconds after a corpse disappears. */
+    private scheduleFieldMonsterRespawn(): void {
+        const delay = Phaser.Math.Between(FIELD_MONSTER_RESPAWN_MIN_DELAY_MS, FIELD_MONSTER_RESPAWN_MAX_DELAY_MS);
+        this.pendingFieldRespawns.push(this.time.now + delay);
+        console.log(`[GameWorld] Field monster respawn scheduled in ${delay}ms`);
+    }
+
+    /** Spawns any field monster respawns whose delay has elapsed. */
+    private updateFieldMonsterRespawns(): void {
+        if (this.pendingFieldRespawns.length === 0 || this.loadingMap || !this.player) {
+            return;
+        }
+        const now = this.time.now;
+        const remaining: number[] = [];
+        for (const dueTime of this.pendingFieldRespawns) {
+            if (dueTime <= now) {
+                const monster = this.spawnOneFieldMonster();
+                if (monster) {
+                    console.log(`[GameWorld] Field monster respawned: ${monster.getDisplayName()} (id=${monster.getMonsterId()})`);
+                }
+            } else {
+                remaining.push(dueTime);
+            }
+        }
+        this.pendingFieldRespawns = remaining;
     }
 
     private setupCameraStatsUpdateInterval(): void {
@@ -1623,6 +2123,9 @@ export class GameWorld extends Scene {
 
         // Map has been fully loaded
         this.loadingMap = false;
+
+        // Populate the field with default monsters around the player
+        this.spawnInitialFieldMonsters();
     }
 
     /**

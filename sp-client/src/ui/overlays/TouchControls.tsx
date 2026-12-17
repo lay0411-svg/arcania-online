@@ -15,6 +15,7 @@ import { monsterDialogStore, setMonsterDialogOpen } from '../store/MonsterDialog
 import { npcDialogStore, setNPCDialogOpen } from '../store/NPCDialog.store';
 import { effectDialogStore, setEffectDialogOpen } from '../store/EffectDialog.store';
 import { itemDialogStore, setItemDialogOpen } from '../store/ItemDialog.store';
+import { autoCombatStore, toggleAutoCombat } from '../store/AutoCombat.store';
 
 /**
  * Mobile touch overlay: virtual joystick (bottom-left), action/menu buttons (bottom-right),
@@ -24,6 +25,7 @@ import { itemDialogStore, setItemDialogOpen } from '../store/ItemDialog.store';
 export function TouchControls() {
     const runMode = useStore(playerDialogStore, (state) => state.runMode);
     const attackMode = useStore(playerDialogStore, (state) => state.attackMode);
+    const autoCombat = useStore(autoCombatStore, (state) => state.enabled);
     const minimapOpen = useStore(minimapDialogStore, (state) => state.isOpen && state.minimapAvailable);
 
     const controlsOpen = useStore(controlsDialogStore, (s) => s.isOpen);
@@ -60,6 +62,17 @@ export function TouchControls() {
             <Joystick />
 
             <div className="touch-actions">
+                <button
+                    type="button"
+                    className={`touch-auto-btn ${autoCombat ? 'touch-auto-btn--on' : ''}`}
+                    onClick={() => toggleAutoCombat()}
+                    aria-pressed={autoCombat}
+                    aria-label={autoCombat ? '자동 사냥 끄기' : '자동 사냥 켜기'}
+                >
+                    <span className="touch-auto-btn__icon">⚡</span>
+                    <span className="touch-auto-btn__label">자동</span>
+                    <span className="touch-auto-btn__state">{autoCombat ? 'ON' : 'OFF'}</span>
+                </button>
                 <div className="touch-actions-grid">
                     <button
                         type="button"

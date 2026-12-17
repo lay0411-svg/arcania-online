@@ -140,6 +140,18 @@ export const MOVEMENT_COMMAND_THROTTLE_MS = 100;
  */
 export const MAX_SPATIAL_AUDIO_DISTANCE = 20;
 
+/** How often the auto battle controller re-evaluates its target/step (ms). */
+export const AUTO_COMBAT_THINK_INTERVAL_MS = 120;
+
+/** How long auto battle yields after the player manually moves/attacks (ms). */
+export const AUTO_COMBAT_MANUAL_YIELD_MS = 3000;
+
+/** Maximum cell distance auto battle will walk to reach the nearest living monster. */
+export const AUTO_COMBAT_MAX_CHASE_DISTANCE = 40;
+
+/** How long auto battle skips a monster it cannot find a path to (ms). */
+export const AUTO_COMBAT_UNREACHABLE_SKIP_MS = 8000;
+
 /**
  * Maximum follow distance for monsters in cells.
  * Used to limit the follow distance slider in the summon dialog.

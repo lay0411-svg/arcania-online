@@ -59,6 +59,8 @@ export const IN_UI_CAST_SPELL = 'ui-cast-spell';
 export const IN_UI_TOUCH_MOVE = 'ui-touch-move';
 /** Mobile on-screen attack button pressed. */
 export const IN_UI_TOUCH_ATTACK = 'ui-touch-attack';
+/** Auto battle (auto hunt) toggle. Payload: boolean (enabled) */
+export const IN_UI_TOGGLE_AUTO_COMBAT = 'ui-toggle-auto-combat';
 export const IN_UI_KILL_ALL_MONSTERS = 'ui-kill-all-monsters';
 export const IN_UI_KILL_ALL_NPCS = 'ui-kill-all-npcs';
 export const IN_UI_KILL_ALL_EFFECTS = 'ui-kill-all-effects';
