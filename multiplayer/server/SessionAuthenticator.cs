@@ -36,7 +36,9 @@ public static class SessionAuthenticator {
         ConcurrentDictionary<string, PlayerSession> sessionsByNetworkId,
         ConcurrentDictionary<Guid, PlayerSession> sessionsByServerId,
         DateTimeOffset nowUtc,
-        IPAddress? remoteAddress = null) {
+        IPAddress? remoteAddress = null,
+        long accountId = 0,
+        string? characterId = null) {
         ArgumentNullException.ThrowIfNull(webSocket);
         ArgumentNullException.ThrowIfNull(sessionsByNetworkId);
         ArgumentNullException.ThrowIfNull(sessionsByServerId);
@@ -85,12 +87,37 @@ public static class SessionAuthenticator {
                         return new SessionOpenResult(false, null, false, "Reconnect came from a different network address.");
                     }
 
+                    // When the caller authenticated through a ticket, the account/character it proved must be the same
+                    // ownership this session was opened with: another account cannot reattach a session even if it
+                    // somehow names the same character key.
+                    if (accountId > 0 && existingSession.AccountId != 0 && existingSession.AccountId != accountId) {
+                        Console.WriteLine(
+                            $"[Server] Refused reconnect for session '{existingSession.NetworkId}': account mismatch.");
+                        return new SessionOpenResult(false, null, false, "Reconnect does not match this session.");
+                    }
+
+                    if (!string.IsNullOrEmpty(characterId) &&
+                        existingSession.CharacterId.Length > 0 &&
+                        !string.Equals(existingSession.CharacterId, characterId, StringComparison.Ordinal)) {
+                        Console.WriteLine(
+                            $"[Server] Refused reconnect for session '{existingSession.NetworkId}': character mismatch.");
+                        return new SessionOpenResult(false, null, false, "Reconnect does not match this session.");
+                    }
+
                     existingSession.WebSocket = webSocket;
                     existingSession.DisconnectDeadlineUtc = null;
                     existingSession.CleanupStarted = false;
                     existingSession.CharacterName = trimmedCharacterName;
                     existingSession.IsGm = isGm;
                     existingSession.RemoteAddress = remoteAddress;
+                    if (accountId > 0) {
+                        existingSession.AccountId = accountId;
+                    }
+
+                    if (!string.IsNullOrEmpty(characterId)) {
+                        existingSession.CharacterId = characterId;
+                    }
+
                     LogGmStatus(existingSession, isGm, isReconnect: true);
                     return new SessionOpenResult(true, existingSession, true, null);
                 }
@@ -103,6 +130,8 @@ public static class SessionAuthenticator {
             var newSession = new PlayerSession(canonicalNetworkId, Guid.NewGuid(), initialGameWorldId, webSocket, trimmedCharacterName) {
                 IsGm = isGm,
                 RemoteAddress = remoteAddress,
+                AccountId = accountId,
+                CharacterId = characterId ?? string.Empty,
             };
             if (!sessionsByNetworkId.TryAdd(canonicalNetworkId, newSession)) {
                 continue;

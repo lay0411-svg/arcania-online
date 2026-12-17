@@ -259,8 +259,16 @@ message LogoutCancelledRequest {
 }
 
 message AuthenticateRequest {
-  string id = 1;
-  string character_name = 2;
+  // Fields 1 (client-chosen id) and 2 (client-chosen character name) were the pre-account handshake, where the
+  // client named itself. They are never trusted again: the account comes from the one-time ticket and the character
+  // name comes from the stored character row owned by that account.
+  reserved 1, 2;
+  reserved "id", "character_name";
+
+  // One-time login ticket issued by POST /auth/login (base64url, 256 bits, short lifetime, single use).
+  string ticket = 3;
+  // Character the account owns, chosen from the list returned by POST /auth/login.
+  string character_id = 4;
 }
 
 message LogoutRequest {

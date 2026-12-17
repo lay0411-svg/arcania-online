@@ -54,14 +54,13 @@ var npcsConfig = await Config.LoadNpcsConfig();
 var npcsById = Config.BuildNpcCatalog(npcsConfig);
 var mapsDirectory = Path.Combine(Directory.GetCurrentDirectory(), "Config", "maps");
 var charsDirectory = ResolveDirectory(settings.ResolveCharactersDirectory());
-// Phase 1-1: the account store now exists and its schema is applied on every boot. The WebSocket handshake still uses
-// the client-supplied id (Phase 1-3 moves it onto these accounts), so nothing here changes how a player connects.
+// Phase 1-1: the account store exists and its schema is applied on every boot.
 var authServices = await AuthBootstrap.StartAsync(settings);
 Console.WriteLine(
     $"[Server] Account store ready: '{authServices.DatabasePath}' (schema v{authServices.SchemaVersion}).");
 // Phase 1-2: the character table comes up in the same file (schema v2) and every existing Chars.dev save is preserved as
-// an unclaimed character. Login still runs on the client-supplied id until Phase 1-3, so the JSON save path below is
-// unchanged and remains what a player's character actually loads from.
+// an unclaimed character. Phase 1-3: login now issues a one-time ticket over HTTP and the WebSocket handshake exchanges
+// it for the account + owned character; the SQLite character store is the single source of reads and saves.
 var characterServices = await CharacterBootstrap.StartAsync(
     settings,
     charsDirectory,
@@ -74,13 +73,33 @@ Console.WriteLine(
         : $"legacy saves scanned {characterMigration.ScannedFiles}, newly unclaimed {characterMigration.Migrated}, " +
           $"already registered {characterMigration.AlreadyRegistered}, skipped {characterMigration.Skipped}" +
           (characterMigration.BackupDirectory is null ? " (no backup needed)." : $", backup '{characterMigration.BackupDirectory}'.")));
+var authTickets = new AuthTicketStore(
+    TimeProvider.System,
+    TimeSpan.FromSeconds(settings.ResolveAuthTicketLifetimeSeconds()));
+// Read-only JSON-vs-SQLite comparison for operators: reports drift without overwriting either side.
+try {
+    var characterAudit = await new CharacterStoreAudit(characterServices.Characters).RunAsync(charsDirectory);
+    Console.WriteLine($"[Server] {characterAudit.ToLogLine()}");
+    foreach (var warning in characterAudit.Warnings) {
+        Console.WriteLine($"[Server] character store audit warning — {warning}");
+    }
+} catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException) {
+    Console.WriteLine($"[Server] Character store audit skipped: {ex.Message}");
+}
+var loginTickets = new LoginTicketService(authServices.Auth, authTickets, characterServices.Service);
+var connectionAuthenticator = new ConnectionAuthenticator(
+    authTickets,
+    authServices.Accounts,
+    characterServices.Service,
+    settings.Admin);
+Console.WriteLine($"[Server] Login tickets: single-use, {AuthTicketStore.TicketEntropyBits}-bit, lifetime {authTickets.Lifetime.TotalSeconds:0}s, in-memory only.");
 var bindHost = settings.ResolveBindHost();
 if (!settings.BindsToLoopbackOnly) {
     Console.WriteLine(
         $"[Server] WARNING: bindHost '{bindHost}' exposes the development server beyond this machine. " +
-        "The bundled authentication trusts a client-supplied id; keep 127.0.0.1 until the account handshake ships.");
+        "Login credentials and tickets travel over plain HTTP; put TLS in front of a non-loopback deployment.");
 }
-Console.WriteLine($"[Server] Listening on http://{bindHost}:{settings.Port}, character saves in '{charsDirectory}'.");
+Console.WriteLine($"[Server] Listening on http://{bindHost}:{settings.Port}; characters in SQLite '{authServices.DatabasePath}', legacy JSON in '{charsDirectory}'.");
 foreach (var gw in gameWorlds) {
     Config.ValidateGameWorldDwellAreas(gw, monstersById);
     Config.ValidateGameWorldNpcPlacements(gw, npcsById);
@@ -138,7 +157,7 @@ var worldTransferTask = RunWorldTransferLoopAsync(
     worldRegistry,
     sessionsByServerId,
     worldTransferRequests.Reader,
-    charsDirectory,
+    characterServices.Service,
     worldTransferCts.Token);
 app.Lifetime.ApplicationStopping.Register(() => {
     // Persist before disposing the registry: workers stop processing mailboxes on dispose, so WebSocket
@@ -146,7 +165,7 @@ app.Lifetime.ApplicationStopping.Register(() => {
     try {
         // Run persistence on the thread pool so we await async work without sync-over-async on the host
         // stopping callback (avoids SynchronizationContext deadlocks).
-        Task.Run(() => PersistAllPlayerStatesOnShutdownAsync(worldRegistry, sessionsByServerId, charsDirectory))
+        Task.Run(() => PersistAllPlayerStatesOnShutdownAsync(worldRegistry, sessionsByServerId, characterServices.Service))
             .GetAwaiter()
             .GetResult();
     } catch (Exception ex) {
@@ -159,6 +178,8 @@ app.Lifetime.ApplicationStopping.Register(() => {
 });
 
 app.UseWebSockets();
+AuthHttpEndpoints.UseAuthCors(app);
+AuthHttpEndpoints.MapAuthEndpoints(app, loginTickets);
 
 // Per-connection state machine: authenticate → route binary ClientMessage to GameWorld; teardown notifies world and drains send queue.
 app.Map("/ws", async context => {
@@ -257,19 +278,38 @@ app.Map("/ws", async context => {
                     return;
                 }
 
+                // The handshake trusts only a one-time ticket issued by POST /auth/login and the id of a character
+                // that account owns. The old client-supplied id/character name are gone from the protocol.
+                var authRequest = clientMessage.AuthenticateRequest;
+                var authOutcome = await connectionAuthenticator.AuthenticateAsync(
+                    authRequest.Ticket,
+                    authRequest.CharacterId,
+                    receiveCts.Token);
+                if (!authOutcome.Succeeded) {
+                    Console.WriteLine(
+                        $"[Server] Authentication rejected from {context.Connection.RemoteIpAddress}: " +
+                        $"{authOutcome.Failure} ({authOutcome.LogDetail}).");
+                    RequestDisconnect(authOutcome.Message ?? ConnectionAuthOutcome.TicketRefusedMessage);
+                    return;
+                }
+
                 var initialGameWorldId = settings.SpawnToRandomMap && gameWorlds.Length > 0
                     ? gameWorlds[Random.Shared.Next(gameWorlds.Length)].Id
                     : settings.InitialMap;
+                // The session key is the server-verified character id, never a client-chosen id: one character is one
+                // session, and nobody can open or reattach another account's session by spelling an id differently.
                 var sessionOpen = SessionAuthenticator.TryOpenSession(
-                    clientMessage.AuthenticateRequest.Id,
-                    clientMessage.AuthenticateRequest.CharacterName,
+                    authOutcome.CharacterId,
+                    authOutcome.CharacterName,
                     initialGameWorldId,
                     webSocket,
-                    GmAccess.IsGm(settings.Admin, clientMessage.AuthenticateRequest.Id),
+                    authOutcome.IsGm,
                     sessionsByNetworkId,
                     sessionsByServerId,
                     DateTimeOffset.UtcNow,
-                    context.Connection.RemoteIpAddress);
+                    context.Connection.RemoteIpAddress,
+                    authOutcome.AccountId,
+                    authOutcome.CharacterId);
                 if (!sessionOpen.Succeeded) {
                     RequestDisconnect(sessionOpen.ErrorMessage);
                     return;
@@ -281,7 +321,9 @@ app.Map("/ws", async context => {
                 var session = authenticatedSession ?? throw new InvalidOperationException("Authenticated session was not created.");
                 PlayerPersistenceState? loadedPlayerState = null;
                 if (!isReconnect) {
-                    loadedPlayerState = LoadPlayerPersistenceState(charsDirectory, session.NetworkId);
+                    // State comes from the SQLite character row the account owns (loaded inside the authenticator); the
+                    // legacy JSON save directory is no longer read on login.
+                    loadedPlayerState = authOutcome.State;
                     if (loadedPlayerState is not null) {
                         var (resolvedGameWorldId, resolvedPlayerState) = ResolveLoadedPlayerJoin(
                             loadedPlayerState,
@@ -292,21 +334,6 @@ app.Map("/ws", async context => {
                         lock (session.SyncRoot) {
                             session.CurrentGameWorldId = resolvedGameWorldId;
                         }
-                    }
-
-                    // The saved character owns its name: a client that came back with a different name (a modded client,
-                    // or someone who learned this network id) must not rename or impersonate the stored character.
-                    loadedPlayerState = ApplySavedCharacterName(session, loadedPlayerState);
-
-                    // The duplicate-name check ran against the client's name; the stored name it was replaced with may
-                    // already belong to someone else (older saves, or a name added elsewhere), so check again.
-                    if (SessionAuthenticator.IsCharacterNameInUse(session.CharacterName, session.NetworkId, sessionsByNetworkId)) {
-                        Console.WriteLine(
-                            $"[Server] Refused login for '{session.NetworkId}': saved character name '{session.CharacterName}' is already in use.");
-                        DiscardUnusedSession(session, sessionsByNetworkId, sessionsByServerId);
-                        authenticatedSession = null;
-                        RequestDisconnect("That character name is already in use.");
-                        return;
                     }
                 }
 
@@ -383,6 +410,8 @@ app.Map("/ws", async context => {
         if (authenticatedSession is not null) {
             var shouldNotifyWorld = false;
             var sessionRemainsActive = false;
+            long authenticatedAccountId = 0;
+            var authenticatedCharacterId = string.Empty;
             lock (authenticatedSession.SyncRoot) {
                 if (ReferenceEquals(authenticatedSession.WebSocket, webSocket)) {
                     authenticatedSession.WebSocket = null;
@@ -400,6 +429,8 @@ app.Map("/ws", async context => {
                     authenticatedSession.LogoutAllowedAtUtc = null;
                     authenticatedSession.CleanupStarted = false;
                     currentGameWorldId = authenticatedSession.CurrentGameWorldId;
+                    authenticatedAccountId = authenticatedSession.AccountId;
+                    authenticatedCharacterId = authenticatedSession.CharacterId;
                     shouldNotifyWorld = true;
                 }
             }
@@ -419,11 +450,29 @@ app.Map("/ws", async context => {
                         authenticatedSession.SessionId,
                         CancellationToken.None);
                     if (persistedState is not null) {
-                        SavePlayerPersistenceState(charsDirectory, authenticatedSession.NetworkId, persistedState);
+                        await SavePlayerStateAsync(
+                            characterServices.Service,
+                            authenticatedAccountId,
+                            authenticatedCharacterId,
+                            authenticatedSession.SessionId,
+                            persistedState,
+                            CancellationToken.None);
                     }
                 } catch (Exception exception) when (exception is ObjectDisposedException or KeyNotFoundException) {
                 } catch (Exception ex) {
                     Console.Error.WriteLine($"[Server] Failed to persist player '{authenticatedSession.NetworkId}' on disconnect: {ex}");
+                }
+
+                // The socket is gone. Drop the per-connection account binding from the session that survives only for
+                // the reconnect grace window: coming back requires a freshly issued ticket before acting for the account again.
+                // Guard against a reconnect that already reattached a new socket while this save was running: only clear
+                // when no new socket owns the session and the binding is still the one this connection set.
+                lock (authenticatedSession.SyncRoot) {
+                    if (authenticatedSession.WebSocket is null &&
+                        authenticatedSession.AccountId == authenticatedAccountId &&
+                        authenticatedSession.CharacterId == authenticatedCharacterId) {
+                        authenticatedSession.ClearAuthentication();
+                    }
                 }
             }
         }
@@ -502,78 +551,46 @@ static string GetCurrentGameWorldId(PlayerSession session) {
     }
 }
 
-static PlayerPersistenceState? LoadPlayerPersistenceState(string charsDirectory, string networkId) {
-    var savePath = PlayerIdentity.ResolvePlayerSavePath(charsDirectory, networkId);
-    if (savePath is null || !File.Exists(savePath)) {
-        return null;
+/// <summary>
+/// Persists one character snapshot through the SQLite character store, only for the account that owns it.
+/// </summary>
+/// <remarks>
+/// The character id and account id are the ones the authenticated session carried — never anything from a client
+/// packet. The JSON save directory is no longer written here: the store is the single source of truth and the legacy
+/// JSON files stay untouched for recovery and comparison (see <see cref="CharacterStoreAudit"/>).
+/// </remarks>
+/// <returns><see langword="true"/> when the store confirmed the write; failures are logged with their reason.</returns>
+static async Task<bool> SavePlayerStateAsync(
+    CharacterService characterService,
+    long accountId,
+    string characterId,
+    Guid sessionId,
+    PlayerPersistenceState state,
+    CancellationToken cancellationToken) {
+    ArgumentNullException.ThrowIfNull(characterService);
+    ArgumentNullException.ThrowIfNull(state);
+    if (accountId <= 0 || string.IsNullOrEmpty(characterId)) {
+        Console.Error.WriteLine($"[Server] Refused to save session '{sessionId}': no authenticated account/character on the session.");
+        return false;
     }
 
     try {
-        using var stream = File.OpenRead(savePath);
-        return JsonSerializer.Deserialize<PlayerPersistenceState>(stream);
-    } catch (Exception ex) {
-        Console.Error.WriteLine($"[Server] Failed to load player save '{savePath}': {ex.Message}");
-        return null;
-    }
-}
-
-/// <summary>Drops a session that authenticated but cannot be used, so it does not sit in the dictionaries as a ghost.</summary>
-static void DiscardUnusedSession(
-    PlayerSession session,
-    ConcurrentDictionary<string, PlayerSession> sessionsByNetworkId,
-    ConcurrentDictionary<Guid, PlayerSession> sessionsByServerId) {
-    lock (session.SyncRoot) {
-        session.WebSocket = null;
-        session.SendMessage = null;
-        session.RequestDisconnect = null;
-        session.RequestWorldChange = null;
-        session.CleanupStarted = true;
-        session.DisconnectDeadlineUtc = null;
-    }
-
-    sessionsByServerId.TryRemove(session.SessionId, out _);
-    sessionsByNetworkId.TryRemove(session.NetworkId, out _);
-}
-
-/// <summary>
-/// Makes the stored character the owner of its display name: when a save exists with a usable name, the session (and the
-/// in-world player, via the persisted state) uses that name instead of whatever the client sent, and the difference is
-/// logged. A save without a stored name (older files) keeps the client name.
-/// </summary>
-static PlayerPersistenceState? ApplySavedCharacterName(PlayerSession session, PlayerPersistenceState? state) {
-    if (state is null || !PlayerIdentity.TryNormalizeCharacterName(state.CharacterName, out var savedName, out _)) {
-        return state;
-    }
-
-    lock (session.SyncRoot) {
-        if (!PlayerIdentity.CharacterNamesEqual(session.CharacterName, savedName)) {
-            Console.WriteLine(
-                $"[Server] Character name '{session.CharacterName}' from the client was replaced by the saved name " +
-                $"'{savedName}' for network id '{session.NetworkId}'.");
+        var result = await characterService.SaveAsync(accountId, characterId, state, cancellationToken);
+        if (result.Succeeded) {
+            return true;
         }
 
-        session.CharacterName = savedName;
-    }
-
-    return state with { CharacterName = savedName };
-}
-
-static void SavePlayerPersistenceState(string charsDirectory, string networkId, PlayerPersistenceState state) {
-    ArgumentNullException.ThrowIfNull(state);
-    var savePath = PlayerIdentity.ResolvePlayerSavePath(charsDirectory, networkId);
-    if (savePath is null) {
-        Console.Error.WriteLine($"[Server] Skipping player save for invalid network id '{networkId}'.");
-        return;
-    }
-
-    try {
-        Directory.CreateDirectory(charsDirectory);
-        var tempPath = $"{savePath}.{Guid.NewGuid():N}.tmp";
-        var json = JsonSerializer.Serialize(state, new JsonSerializerOptions { WriteIndented = true });
-        File.WriteAllText(tempPath, json);
-        File.Move(tempPath, savePath, overwrite: true);
+        Console.Error.WriteLine(
+            $"[Server] Failed to save character '{characterId}' for account {accountId} (session '{sessionId}'): " +
+            $"{result.Error} — {result.Message}");
+        return false;
+    } catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
+        Console.Error.WriteLine($"[Server] Save of character '{characterId}' (session '{sessionId}') was cancelled.");
+        return false;
     } catch (Exception ex) {
-        Console.Error.WriteLine($"[Server] Failed to save player '{networkId}' to '{savePath}': {ex}");
+        Console.Error.WriteLine(
+            $"[Server] Failed to save character '{characterId}' for account {accountId} (session '{sessionId}'): {ex}");
+        return false;
     }
 }
 
@@ -638,15 +655,21 @@ static async Task<PlayerPersistenceState?> CapturePlayerPersistenceStateAsync(
 static async Task PersistAllPlayerStatesOnShutdownAsync(
     WorldRegistry worldRegistry,
     ConcurrentDictionary<Guid, PlayerSession> sessionsByServerId,
-    string charsDirectory) {
+    CharacterService characterService) {
     foreach (var session in sessionsByServerId.Values.ToArray()) {
         string worldId;
         Guid sessionId;
-        string networkId;
+        long accountId;
+        string characterId;
         lock (session.SyncRoot) {
             worldId = session.CurrentGameWorldId;
             sessionId = session.SessionId;
-            networkId = session.NetworkId;
+            accountId = session.AccountId;
+            characterId = session.CharacterId;
+        }
+
+        if (accountId <= 0 || string.IsNullOrEmpty(characterId)) {
+            continue;
         }
 
         try {
@@ -656,11 +679,12 @@ static async Task PersistAllPlayerStatesOnShutdownAsync(
                 sessionId,
                 CancellationToken.None).ConfigureAwait(false);
             if (persistedState is not null) {
-                SavePlayerPersistenceState(charsDirectory, networkId, persistedState);
+                await SavePlayerStateAsync(characterService, accountId, characterId, sessionId, persistedState, CancellationToken.None)
+                    .ConfigureAwait(false);
             }
         } catch (Exception exception) when (exception is ObjectDisposedException or KeyNotFoundException) {
         } catch (Exception ex) {
-            Console.Error.WriteLine($"[Server] Failed to persist player '{networkId}' on shutdown: {ex}");
+            Console.Error.WriteLine($"[Server] Failed to persist character '{characterId}' on shutdown: {ex}");
         }
     }
 }
@@ -691,6 +715,7 @@ static async Task RunDisconnectedPlayerCleanupLoopAsync(
                     session.CleanupStarted = true;
                     shouldRemovePlayer = true;
                     worldIdForCleanup = session.CurrentGameWorldId;
+                    session.ClearAuthentication();
                 }
 
                 if (!shouldRemovePlayer) {
@@ -728,7 +753,7 @@ static async Task RunWorldTransferLoopAsync(
     WorldRegistry worldRegistry,
     ConcurrentDictionary<Guid, PlayerSession> sessionsByServerId,
     ChannelReader<WorldTransferRequest> worldTransferRequests,
-    string charsDirectory,
+    CharacterService characterService,
     CancellationToken cancellationToken) {
     await foreach (var request in worldTransferRequests.ReadAllAsync(cancellationToken)) {
         PlayerSession? session = null;
@@ -742,6 +767,8 @@ static async Task RunWorldTransferLoopAsync(
             Action<string?>? requestDisconnect;
             Action<WorldTransferDestination>? requestWorldChange;
             bool sessionIsGm;
+            long accountId;
+            string characterId;
             lock (session.SyncRoot) {
                 if (session.IsWorldTransferPending ||
                     string.Equals(session.CurrentGameWorldId, request.TargetWorldId, StringComparison.Ordinal) ||
@@ -757,6 +784,8 @@ static async Task RunWorldTransferLoopAsync(
                 requestDisconnect = session.RequestDisconnect;
                 requestWorldChange = session.RequestWorldChange;
                 sessionIsGm = session.IsGm;
+                accountId = session.AccountId;
+                characterId = session.CharacterId;
                 session.IsWorldTransferPending = true;
             }
 
@@ -806,7 +835,7 @@ static async Task RunWorldTransferLoopAsync(
                     request.SessionId,
                     cancellationToken);
                 if (persistedState is not null) {
-                    SavePlayerPersistenceState(charsDirectory, session.NetworkId, persistedState);
+                    await SavePlayerStateAsync(characterService, accountId, characterId, request.SessionId, persistedState, cancellationToken);
                 }
             } catch (Exception ex) when (ex is not OperationCanceledException) {
                 Console.Error.WriteLine($"[Server] Failed to transfer player '{request.SessionId}' to world '{request.TargetWorldId}': {ex}");
@@ -1052,10 +1081,25 @@ public sealed class PlayerSession {
 
     /// <summary>Per-session lock for fields mutated from the WebSocket loop and background tasks.</summary>
     public object SyncRoot { get; } = new();
-    /// <summary>Client-supplied stable identity string (e.g. from authenticate payload), stored in canonical form.</summary>
-    /// <remarks>Always <see cref="PlayerIdentity.NormalizeNetworkId"/> output: trimmed, lower-case, one spelling per player.</remarks>
+    /// <summary>
+    /// Server-derived stable identity key of this session, stored in canonical form. Since Phase 1-3 it is the verified
+    /// <see cref="CharacterId"/> (never a client-chosen id), so one character is always one session.
+    /// </summary>
     public string NetworkId { get; }
-    /// <summary>Display name from the client authenticate payload.</summary>
+    /// <summary>
+    /// Account id proven by the one-time ticket at the WebSocket handshake; 0 while the session carries no live
+    /// authentication (cleared when its socket closes). Set only by <see cref="SessionAuthenticator.TryOpenSession"/> from a
+    /// server-verified <see cref="ConnectionAuthOutcome"/>.
+    /// </summary>
+    public long AccountId { get; set; }
+    /// <summary>
+    /// Character row id proven to belong to <see cref="AccountId"/> at the handshake. All character loads and saves carry
+    /// this id together with <see cref="AccountId"/>, so another account's row can never be read or written.
+    /// </summary>
+    public string CharacterId { get; set; } = string.Empty;
+    /// <summary>True when the session currently carries a verified account/character binding.</summary>
+    public bool IsAuthenticated => AccountId > 0 && CharacterId.Length > 0;
+    /// <summary>Display name stored with the character row (never a client-supplied claim).</summary>
     public string CharacterName { get; set; }
     /// <summary>Server-generated id used in world messages and dictionaries.</summary>
     public Guid SessionId { get; }
@@ -1067,10 +1111,18 @@ public sealed class PlayerSession {
     /// </summary>
     public System.Net.IPAddress? RemoteAddress { get; set; }
     /// <summary>
-    /// True when this session's authenticate <c>networkId</c> is listed in <c>Settings.json</c> <c>admin.gmNetworkIds</c>.
-    /// Written only by <see cref="Server.Admin.GmAccess"/> resolution inside the connection's authenticate path; read under <see cref="SyncRoot"/>.
+    /// True when this session authenticated for an account holding GM authority (stored role or server-side allowlist).
+    /// Written only by <see cref="SessionAuthenticator.TryOpenSession"/> from the server-resolved authority; read under <see cref="SyncRoot"/>.
     /// </summary>
     public bool IsGm { get; set; }
+    /// <summary>
+    /// Drops the per-connection account binding when the socket that proved it closes. The session object stays in the
+    /// reconnect grace window but cannot load or save a character for the account until a fresh ticket is redeemed.
+    /// </summary>
+    public void ClearAuthentication() {
+        AccountId = 0;
+        CharacterId = string.Empty;
+    }
     /// <summary>Active socket for this session when connected; null while in reconnect grace.</summary>
     public WebSocket? WebSocket { get; set; }
     /// <summary>Enqueues protobuf <see cref="ServerMessage"/> to the connection send loop.</summary>
