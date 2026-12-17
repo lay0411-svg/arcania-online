@@ -583,8 +583,117 @@ body {
     right: max(10px, env(safe-area-inset-right, 0px));
     bottom: calc(16px + env(safe-area-inset-bottom, 0px));
     display: flex;
+    flex-direction: column;
     align-items: flex-end;
-    gap: 10px;
+    gap: 8px;
+}
+
+/* Auto battle toggle (AUTO) */
+.touch-auto-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-width: 116px;
+    min-height: 48px;
+    height: 48px;
+    padding: 0 14px;
+    background: rgba(45, 24, 16, 0.9);
+    color: #f4e4c1;
+    border: 2px solid #704214;
+    border-radius: 999px;
+    font-family: 'Georgia', var(--rpg-font-kr), serif;
+    font-weight: 700;
+    line-height: 1;
+    box-shadow: 0 3px 8px rgba(0, 0, 0, 0.5);
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-user-select: none;
+    user-select: none;
+    cursor: pointer;
+}
+
+.touch-auto-btn:active {
+    transform: translateY(1px);
+}
+
+.touch-auto-btn--on {
+    border-color: #ffd54a;
+    color: #1c1208;
+    background: linear-gradient(180deg, #ffe07a, #d4af37 70%, #a8811f);
+    box-shadow: 0 0 12px rgba(255, 213, 74, 0.75), 0 3px 8px rgba(0, 0, 0, 0.5);
+}
+
+.touch-auto-btn__icon {
+    font-size: 18px;
+    line-height: 1;
+}
+
+.touch-auto-btn__label {
+    font-size: 13px;
+    line-height: 1;
+    white-space: nowrap;
+}
+
+.touch-auto-btn__state {
+    font-size: 10px;
+    letter-spacing: 0.5px;
+    line-height: 1;
+    opacity: 0.85;
+}
+
+/* Desktop auto battle floating toggle */
+.auto-combat-fab {
+    position: fixed;
+    right: 24px;
+    bottom: 24px;
+    z-index: 9400;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 48px;
+    height: 48px;
+    padding: 0 18px;
+    background: rgba(45, 24, 16, 0.92);
+    color: #f4e4c1;
+    border: 2px solid #704214;
+    border-radius: 999px;
+    font-family: 'Georgia', var(--rpg-font-kr), serif;
+    font-weight: 700;
+    line-height: 1;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.55);
+    -webkit-user-select: none;
+    user-select: none;
+    cursor: pointer;
+}
+
+.auto-combat-fab:hover {
+    border-color: var(--rpg-gold);
+}
+
+.auto-combat-fab--on {
+    border-color: #ffd54a;
+    color: #1c1208;
+    background: linear-gradient(180deg, #ffe07a, #d4af37 70%, #a8811f);
+    box-shadow: 0 0 14px rgba(255, 213, 74, 0.75), 0 4px 12px rgba(0, 0, 0, 0.55);
+}
+
+.auto-combat-fab__icon {
+    font-size: 18px;
+    line-height: 1;
+}
+
+.auto-combat-fab__label {
+    font-size: 14px;
+    line-height: 1;
+    white-space: nowrap;
+}
+
+.auto-combat-fab__state {
+    font-size: 11px;
+    letter-spacing: 0.5px;
+    line-height: 1;
+    opacity: 0.85;
 }
 
 .touch-actions-grid {
