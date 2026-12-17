@@ -1,4 +1,5 @@
 using Mmorpg.Network;
+using Server.Auth;
 using Server.Security;
 
 namespace Server.Admin;
@@ -58,17 +59,39 @@ public static class GmAccess {
     }
 
     /// <summary>
-    /// True when <paramref name="networkId"/> (the stable id sent in <c>AuthenticateRequest</c>) is listed in
-    /// <c>Settings.json</c> <c>admin.gmNetworkIds</c>. Both sides go through <see cref="PlayerIdentity.NormalizeNetworkId"/>
-    /// (trim + invariant lower-case), so case or whitespace variants of a listed id resolve to the same decision the
-    /// session key uses; an empty or absent allowlist grants GM authority to nobody.
+    /// True when the authenticated <paramref name="account"/> holds GM authority: its stored role is
+    /// <see cref="AccountRole.Gm"/>, or the server-verified account username is listed in <c>Settings.json</c>
+    /// <c>admin.gmNetworkIds</c>.
     /// </summary>
-    public static bool IsGm(AdminConfig? admin, string? networkId) {
-        if (admin?.GmNetworkIds is not { Length: > 0 } gmNetworkIds || string.IsNullOrWhiteSpace(networkId)) {
+    /// <remarks>
+    /// Phase 1-3 resolves this from the account row the ticket proved; nothing a client sends (a network id, a
+    /// character id, a character name) can name an allowlist entry. The allowlist keeps its legacy setting name but is
+    /// matched against the stored username, which is as server-held as the role column.
+    /// </remarks>
+    public static bool IsGm(AdminConfig? admin, Account account) {
+        ArgumentNullException.ThrowIfNull(account);
+        return account.IsGm || IsGm(admin, account.Username);
+    }
+
+    /// <summary>
+    /// True when <paramref name="identifier"/> is listed in <c>Settings.json</c> <c>admin.gmNetworkIds</c>. Both sides
+    /// go through <see cref="PlayerIdentity.NormalizeNetworkId"/> (trim + invariant lower-case), so case or whitespace
+    /// variants of a listed id resolve to the same decision the session key uses; an empty or absent allowlist grants GM
+    /// authority to nobody.
+    /// </summary>
+    /// <remarks>
+    /// Phase 1-3 only calls this with a server-verified account username (through the <see cref="Account"/> overload);
+    /// the original client-supplied network id is no longer trusted anywhere.
+    /// </remarks>
+    public static bool IsGm(AdminConfig? admin, string? identifier) {
+        if (admin?.GmNetworkIds is not { Length: > 0 } gmNetworkIds || string.IsNullOrWhiteSpace(identifier)) {
             return false;
         }
 
-        var candidate = PlayerIdentity.NormalizeNetworkId(networkId);
+        var candidate = PlayerIdentity.NormalizeNetworkId(identifier);
+        // Usernames are already folded with Unicode KC by AccountRules; fold the allowlist entry the same way so a
+        // full-width spelling cannot dodge or spoof the match.
+        candidate = candidate.Normalize(System.Text.NormalizationForm.FormKC);
         if (candidate.Length == 0) {
             return false;
         }
@@ -78,7 +101,8 @@ public static class GmAccess {
                 continue;
             }
 
-            if (string.Equals(PlayerIdentity.NormalizeNetworkId(gmNetworkId), candidate, StringComparison.Ordinal)) {
+            var normalizedEntry = PlayerIdentity.NormalizeNetworkId(gmNetworkId).Normalize(System.Text.NormalizationForm.FormKC);
+            if (string.Equals(normalizedEntry, candidate, StringComparison.Ordinal)) {
                 return true;
             }
         }
