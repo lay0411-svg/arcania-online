@@ -40,6 +40,9 @@ public static class Config {
     /// <summary>Largest accepted <c>monsterDefaults.dropRate</c> multiplier (a fat-fingered rate would flood the map with loot).</summary>
     public const double MaxMonsterDropRate = 10.0;
 
+    /// <summary>Largest accepted automatic-save interval in seconds (Phase 2-4).</summary>
+    public const int MaxAutoSaveIntervalSeconds = 3600;
+
     /// <summary>Deserializer options shared by all config file loads.</summary>
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
 
@@ -873,6 +876,8 @@ public static class Config {
         ValidateAdminConfig(settings.Admin);
         ValidateAuthConfig(settings.Auth);
         ValidateInventoryConfig(settings.Inventory);
+        ValidateAutoSaveConfig(settings.AutoSave);
+        ValidateManaRegenConfig(settings.ManaRegen);
         return settings;
     }
 
@@ -964,6 +969,72 @@ public static class Config {
                     $"auth.loginRateLimit.accountLockSeconds ({limit.AccountLockSeconds}) must be between " +
                     $"{AuthLoginRateLimitConfig.MinAccountLockSeconds} and {AuthLoginRateLimitConfig.MaxAccountLockSeconds}.");
             }
+        }
+    }
+
+    /// <summary>Verifies the optional <c>autoSave</c> section (Phase 2-4) holds usable timings and retry limits.</summary>
+    private static void ValidateAutoSaveConfig(AutoSaveConfig? autoSave) {
+        if (autoSave is null) {
+            return;
+        }
+
+        if (autoSave.IntervalSeconds < 1 || autoSave.IntervalSeconds > MaxAutoSaveIntervalSeconds) {
+            throw new ArgumentOutOfRangeException(
+                nameof(autoSave.IntervalSeconds),
+                $"autoSave.intervalSeconds ({autoSave.IntervalSeconds}) must be between 1 and {MaxAutoSaveIntervalSeconds}.");
+        }
+
+        if (autoSave.EventDebounceMs < 0 || autoSave.EventDebounceMs > autoSave.IntervalSeconds * 1000) {
+            throw new ArgumentOutOfRangeException(
+                nameof(autoSave.EventDebounceMs),
+                $"autoSave.eventDebounceMs ({autoSave.EventDebounceMs}) must be between 0 and intervalSeconds*1000 ({autoSave.IntervalSeconds * 1000}).");
+        }
+
+        if (autoSave.EventMaxDelayMs < autoSave.EventDebounceMs) {
+            throw new ArgumentOutOfRangeException(
+                nameof(autoSave.EventMaxDelayMs),
+                $"autoSave.eventMaxDelayMs ({autoSave.EventMaxDelayMs}) must be at least eventDebounceMs ({autoSave.EventDebounceMs}).");
+        }
+
+        if (autoSave.TickIntervalMs < 50 || autoSave.TickIntervalMs > 60_000) {
+            throw new ArgumentOutOfRangeException(
+                nameof(autoSave.TickIntervalMs),
+                $"autoSave.tickIntervalMs ({autoSave.TickIntervalMs}) must be between 50 and 60000.");
+        }
+
+        if (autoSave.MaxRetries < 0 || autoSave.MaxRetries > 20) {
+            throw new ArgumentOutOfRangeException(nameof(autoSave.MaxRetries), $"autoSave.maxRetries ({autoSave.MaxRetries}) must be between 0 and 20.");
+        }
+
+        if (autoSave.RetryBaseDelayMs < 10 || autoSave.RetryMaxDelayMs < autoSave.RetryBaseDelayMs) {
+            throw new ArgumentOutOfRangeException(
+                nameof(autoSave.RetryBaseDelayMs),
+                $"autoSave.retryBaseDelayMs ({autoSave.RetryBaseDelayMs}) must be at least 10 and no greater than retryMaxDelayMs ({autoSave.RetryMaxDelayMs}).");
+        }
+    }
+
+    /// <summary>Verifies the optional <c>manaRegen</c> section (Phase 2-4) holds usable timings and a sane percentage.</summary>
+    private static void ValidateManaRegenConfig(ManaRegenConfig? manaRegen) {
+        if (manaRegen is null) {
+            return;
+        }
+
+        if (!double.IsFinite(manaRegen.OutOfCombatDelaySeconds) || manaRegen.OutOfCombatDelaySeconds < 0 || manaRegen.OutOfCombatDelaySeconds > 600) {
+            throw new ArgumentOutOfRangeException(
+                nameof(manaRegen.OutOfCombatDelaySeconds),
+                $"manaRegen.outOfCombatDelaySeconds ({manaRegen.OutOfCombatDelaySeconds}) must be between 0 and 600.");
+        }
+
+        if (!double.IsFinite(manaRegen.MaxMpPercentPerSecond) || manaRegen.MaxMpPercentPerSecond < 0 || manaRegen.MaxMpPercentPerSecond > 100) {
+            throw new ArgumentOutOfRangeException(
+                nameof(manaRegen.MaxMpPercentPerSecond),
+                $"manaRegen.maxMpPercentPerSecond ({manaRegen.MaxMpPercentPerSecond}) must be between 0 and 100.");
+        }
+
+        if (manaRegen.TickIntervalMs < 100 || manaRegen.TickIntervalMs > 60_000) {
+            throw new ArgumentOutOfRangeException(
+                nameof(manaRegen.TickIntervalMs),
+                $"manaRegen.tickIntervalMs ({manaRegen.TickIntervalMs}) must be between 100 and 60000.");
         }
     }
 
@@ -1325,6 +1396,40 @@ public record LevelingConfig(int MaxLevel = LevelRules.DefaultMaxLevel, double E
 /// <param name="PickupRangeCells">Largest Chebyshev cell distance a player may stand from a ground item and still take it (0 = same cell only, 1 = the eight neighbours also count).</param>
 public record InventoryConfig(int MaxBagSlots = 100, int MaxStackQuantity = 9_999, int PickupRangeCells = 1);
 
+/// <summary>
+/// Automatic character save timings and retry limits (Phase 2-4); JSON <c>autoSave</c> in <c>Settings.json</c>.
+/// </summary>
+/// <param name="Enabled">When false the periodic/event auto-save loop and dirty notifications do nothing (manual, logout, disconnect and shutdown saves still run).</param>
+/// <param name="IntervalSeconds">Longest time a connected character may go without a periodic save.</param>
+/// <param name="EventDebounceMs">Quiet time after the last dirty event before an event-triggered save runs; bursts of events coalesce into one save.</param>
+/// <param name="EventMaxDelayMs">Upper bound on how long an event-triggered save may be postponed by continuous events.</param>
+/// <param name="TickIntervalMs">How often the server auto-save loop checks for due saves.</param>
+/// <param name="MaxRetries">Consecutive failed auto-save attempts before giving up until the next event or interval.</param>
+/// <param name="RetryBaseDelayMs">First retry delay after a failed auto-save (doubled per consecutive failure).</param>
+/// <param name="RetryMaxDelayMs">Cap for the exponential retry delay.</param>
+public record AutoSaveConfig(
+    bool Enabled = true,
+    int IntervalSeconds = 60,
+    int EventDebounceMs = 1000,
+    int EventMaxDelayMs = 5000,
+    int TickIntervalMs = 250,
+    int MaxRetries = 5,
+    int RetryBaseDelayMs = 1000,
+    int RetryMaxDelayMs = 30000);
+
+/// <summary>
+/// MP natural regeneration policy (Phase 2-4); JSON <c>manaRegen</c> in <c>Settings.json</c>.
+/// </summary>
+/// <param name="Enabled">When false MP never regenerates on its own.</param>
+/// <param name="OutOfCombatDelaySeconds">Seconds after the last damage dealt or taken before the character counts as out of combat.</param>
+/// <param name="MaxMpPercentPerSecond">Maximum MP restored per second while out of combat, as a percentage of max MP (fractional points accumulate).</param>
+/// <param name="TickIntervalMs">World regen tick period; elapsed time is measured from the clock so a late tick catches up.</param>
+public record ManaRegenConfig(
+    bool Enabled = true,
+    double OutOfCombatDelaySeconds = 5,
+    double MaxMpPercentPerSecond = 1.0,
+    int TickIntervalMs = 1000);
+
 /// <summary>Shape of <c>Config/Levels.json</c>: the fixed experience table (Phase 2-1).</summary>
 /// <remarks><see cref="ExpToNext"/> holds one row per level from 1 to <see cref="MaxLevel"/>; the last row is 0 because max level has no next level.</remarks>
 public record LevelTableConfig(int MaxLevel, int[] ExpToNext);
@@ -1378,7 +1483,11 @@ public record SettingsConfig(
     /// Bag capacity and ground-pickup rules; JSON <c>inventory</c> in <c>Settings.json</c>. Absent uses
     /// <see cref="InventoryConfig"/> defaults (100 bag entries, 9 999 per stack, pickup from the same or an adjacent cell).
     /// </summary>
-    InventoryConfig? Inventory = null) {
+    InventoryConfig? Inventory = null,
+    /// <summary>Automatic save timings and retry limits (Phase 2-4); JSON <c>autoSave</c>. Absent uses the 60 s interval defaults.</summary>
+    AutoSaveConfig? AutoSave = null,
+    /// <summary>MP natural regeneration policy (Phase 2-4); JSON <c>manaRegen</c>. Absent uses the 5 s / 1% defaults.</summary>
+    ManaRegenConfig? ManaRegen = null) {
     /// <summary>Default listen address: loopback only.</summary>
     public const string LoopbackBindHost = "127.0.0.1";
 
@@ -1409,6 +1518,16 @@ public record SettingsConfig(
     /// <summary>Bag capacity and pickup rules to enforce, falling back to <see cref="InventoryConfig"/> defaults when <c>inventory</c> is absent.</summary>
     public InventoryConfig ResolveInventory() {
         return Inventory ?? new InventoryConfig();
+    }
+
+    /// <summary>Automatic save timings to enforce, falling back to the <see cref="AutoSaveConfig"/> defaults when <c>autoSave</c> is absent.</summary>
+    public AutoSaveConfig ResolveAutoSave() {
+        return AutoSave ?? new AutoSaveConfig();
+    }
+
+    /// <summary>MP natural regeneration policy, falling back to the <see cref="ManaRegenConfig"/> defaults when <c>manaRegen</c> is absent.</summary>
+    public ManaRegenConfig ResolveManaRegen() {
+        return ManaRegen ?? new ManaRegenConfig();
     }
 
     /// <summary>Effective multiplier for every monster drop chance, from <c>monsterDefaults.dropRate</c> (1.0 when absent).</summary>

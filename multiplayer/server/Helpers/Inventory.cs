@@ -115,6 +115,8 @@ public static class Inventory {
     public static void ApplyInventoryMutation(GameWorldRef wr, GameWorldPlayer player, InventoryMutationResult result) {
         ArgumentNullException.ThrowIfNull(player);
         ArgumentNullException.ThrowIfNull(result);
+        // Any bag/equipment change is progress worth persisting promptly (Phase 2-4 auto-save dirty flag).
+        player.MarkStateDirty();
 
         foreach (var removedItemUid in result.RemovedFromBagItemUids) {
             NetworkManager.SendToPlayer(player, NetworkManager.CreateItemRemovedFromBag(removedItemUid));

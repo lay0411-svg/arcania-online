@@ -527,6 +527,7 @@ public static class Combat {
         var attackerPosX = targetMonster.PosX;
         var attackerPosY = targetMonster.PosY;
         if (wr.World.TryGetConnectedPlayerById(attackerPlayerId, out var caster)) {
+            caster.RecordCombatActivity(wr.World.Clock.GetUtcNow());
             attackerPosX = caster.PosX;
             attackerPosY = caster.PosY;
             if (attackType == AttackType.Stun) {
@@ -701,6 +702,7 @@ public static class Combat {
     }
 
     private static void ApplyPlayerAttackToMonster(GameWorldRef wr, GameWorldPlayer attacker, GameWorldMonster targetMonster, AttackType attackType) {
+        attacker.RecordCombatActivity(wr.World.Clock.GetUtcNow());
         targetMonster.RecordPlayerDamageCredit(attacker.PlayerId);
         if (!TryResolveMonsterAttack(
                 wr,
@@ -736,6 +738,7 @@ public static class Combat {
     }
 
     private static void ApplyPlayerAttackToPlayer(GameWorldRef wr, GameWorldPlayer attacker, GameWorldPlayer targetPlayer, AttackType attackType) {
+        attacker.RecordCombatActivity(wr.World.Clock.GetUtcNow());
         var stunPacketMs = 0;
         var knockbackDurMs = 0;
         var destKbX = -1;

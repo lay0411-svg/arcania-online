@@ -67,6 +67,22 @@
     "maxStackQuantity": 9999,
     "pickupRangeCells": 1
   },
+  "autoSave": {
+    "enabled": true,
+    "intervalSeconds": 60,
+    "eventDebounceMs": 1000,
+    "eventMaxDelayMs": 5000,
+    "tickIntervalMs": 250,
+    "maxRetries": 5,
+    "retryBaseDelayMs": 1000,
+    "retryMaxDelayMs": 30000
+  },
+  "manaRegen": {
+    "enabled": true,
+    "outOfCombatDelaySeconds": 5,
+    "maxMpPercentPerSecond": 1.0,
+    "tickIntervalMs": 1000
+  },
   "movementSpeedViolationsChecker": {
     "verbose": false,
     "limit": 5,

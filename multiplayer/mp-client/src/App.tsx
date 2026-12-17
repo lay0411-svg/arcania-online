@@ -52,6 +52,8 @@ import { connectingDialogStore } from './ui/store/ConnectingDialog.store';
 import { connectDialogStore } from './ui/store/ConnectDialog.store';
 import { serverMessageDialogStore, setServerMessageDialogOpen } from './ui/store/ServerMessageDialog.store';
 import { chatDialogStore, setChatDialogOpen } from './ui/store/ChatDialog.store';
+import { useIsMobileViewport } from './ui/hooks/useIsMobileViewport';
+import { isMobileViewport } from './utils/ViewportUtils';
 
 const DIALOG_STACK_POSITION = { x: DIALOG_START_X, y: DIALOG_START_Y };
 /** Position for dialogs opened from Controls - placed next to ControlsDialog (min-width 350px at x=20), ~310px from left */
@@ -63,6 +65,8 @@ function App()
 {
     // PhaserGame ref — exposes `game` and active `scene`
     const phaserRef = useRef<IRefPhaserGame | null>(null);
+    // Keeps <html class="mobile-ui"> in sync on resize/rotation and re-renders the mobile layout when it flips.
+    useIsMobileViewport();
     const [dialogPosition, setDialogPosition] = useState(DIALOG_STACK_POSITION);
     const [mapDialogPosition, setMapDialogPosition] = useState(CHILD_DIALOG_POSITION);
     const [cameraDialogPosition, setCameraDialogPosition] = useState(CHILD_DIALOG_POSITION);
@@ -177,13 +181,17 @@ function App()
             setControlsDialogOpen(true);
             if (!hasInitialMapLoadRef.current) {
                 hasInitialMapLoadRef.current = true;
-                setMinimapDialogOpen(true);
+                // On a phone the 300px minimap would cover most of the fitted map band, so it starts closed there
+                // (the More menu still opens it). Desktop keeps the automatic top-right minimap.
+                if (!isMobileViewport()) {
+                    setMinimapDialogOpen(true);
+                }
             }
-            // Position minimap in top right corner
+            // Position minimap in top right corner (clamped on narrow viewports)
             const minimapWidth = 300; // Approximate minimap dialog width
             const margin = 20;
             setMinimapDialogPosition({
-                x: window.innerWidth - minimapWidth - margin,
+                x: Math.max(8, window.innerWidth - minimapWidth - margin),
                 y: margin,
             });
         };

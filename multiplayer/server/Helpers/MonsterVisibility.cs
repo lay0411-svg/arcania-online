@@ -302,6 +302,10 @@ public static class MonsterVisibility {
             target.RegisterCombatInterruptStunlock(stunDurationMs);
         }
 
+        if (damage > 0) {
+            target.RecordCombatActivity(wr.World.Clock.GetUtcNow());
+        }
+
         target.ApplyDamage(damage);
         if (damage > 0) {
             target.NotifyCombatDamageMayCancelLogout();

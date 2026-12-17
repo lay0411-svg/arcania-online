@@ -282,6 +282,25 @@ export const SPRITES_WITH_SHADOWS: readonly string[] = [
 ] as const;
 
 /**
+ * Phase 2-4: client-side periodic save interval in ms. The server saves on its own schedule too; this keeps the
+ * SaveCharacterAck status (Saved vN) fresh while a desktop/mobile tab stays open. A `?autoSaveMs=` query value
+ * (clamped 1000–600000) overrides it for tests.
+ */
+export const CLIENT_AUTO_SAVE_INTERVAL_MS = 60_000;
+
+export function resolveClientAutoSaveIntervalMs(): number {
+    if (typeof window === 'undefined') {
+        return CLIENT_AUTO_SAVE_INTERVAL_MS;
+    }
+    const raw = new URLSearchParams(window.location.search).get('autoSaveMs');
+    const parsed = raw ? Number(raw) : NaN;
+    if (!Number.isFinite(parsed)) {
+        return CLIENT_AUTO_SAVE_INTERVAL_MS;
+    }
+    return Math.max(1000, Math.min(600_000, Math.round(parsed)));
+}
+
+/**
  * When true, the loading scene reads assets from public/assets.zip.
  * When false, assets are loaded individually from public/assets.
  */

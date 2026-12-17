@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useDraggable } from '@dnd-kit/core';
 import { CSS } from '@dnd-kit/utilities';
 import { useFullscreenPortalTarget } from '../hooks/utils';
+import { useIsMobileViewport } from '../hooks/useIsMobileViewport';
 
 export interface BaseDraggableDialogProps {
     children: ReactNode;
@@ -32,9 +33,11 @@ export function BaseDraggableDialog({
     const portalTarget = useFullscreenPortalTarget();
     const dialogRef = useRef<HTMLDivElement | null>(null);
     const [maxHeight, setMaxHeight] = useState<number | undefined>(undefined);
+    const isMobile = useIsMobileViewport();
     
     const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
         id,
+        disabled: isMobile,
     });
     
     // Combine refs
@@ -43,8 +46,12 @@ export function BaseDraggableDialog({
         setNodeRef(node);
     }, [setNodeRef]);
 
-    // Calculate max height based on viewport
+    // Calculate max height based on viewport (desktop only; on mobile the bottom-sheet CSS owns the size)
     useEffect(() => {
+        if (isMobile) {
+            setMaxHeight(undefined);
+            return undefined;
+        }
         const calculateMaxHeight = () => {
             const viewportHeight = window.innerHeight;
             // Account for transform if dialog is being dragged
@@ -59,26 +66,36 @@ export function BaseDraggableDialog({
         return () => {
             window.removeEventListener('resize', calculateMaxHeight);
         };
-    }, [position.y, transform]);
+    }, [position.y, transform, isMobile]);
 
     const defaultCursor = isDragging ? 'grabbing' : (disableDrag ? 'default' : 'grab');
     const cursor = customCursor ?? defaultCursor;
 
-    const style: CSSProperties = {
-        position: 'fixed',
-        left: `${position.x}px`,
-        top: `${position.y}px`,
-        transform: transform ? CSS.Translate.toString(transform) : undefined,
-        zIndex: zIndex,
-        cursor: cursor,
-        maxHeight: maxHeight ? `${maxHeight}px` : undefined,
-        display: 'flex',
-        flexDirection: 'column',
-    };
+    // On mobile dialogs become bottom sheets anchored by CSS (`.mobile-sheet`), so the desktop fixed coordinates and
+    // drag transform are not applied inline. Desktop keeps the exact draggable coordinates as before.
+    const style: CSSProperties = isMobile
+        ? {
+            position: 'fixed',
+            zIndex: zIndex,
+            cursor: cursor,
+            display: 'flex',
+            flexDirection: 'column',
+        }
+        : {
+            position: 'fixed',
+            left: `${position.x}px`,
+            top: `${position.y}px`,
+            transform: transform ? CSS.Translate.toString(transform) : undefined,
+            zIndex: zIndex,
+            cursor: cursor,
+            maxHeight: maxHeight ? `${maxHeight}px` : undefined,
+            display: 'flex',
+            flexDirection: 'column',
+        };
 
     // If renderHeader is provided, drag listeners go on header only, not on main div
     // Otherwise, drag listeners go on main div (for headless dialogs)
-    const shouldApplyDragToMainDiv = !renderHeader && !disableDrag;
+    const shouldApplyDragToMainDiv = !renderHeader && !disableDrag && !isMobile;
     const dragListeners = shouldApplyDragToMainDiv ? listeners : {};
     const dragAttributes = shouldApplyDragToMainDiv ? attributes : {};
 
@@ -86,7 +103,7 @@ export function BaseDraggableDialog({
         <div
             ref={setRefs}
             style={style}
-            className={className}
+            className={`${className}${isMobile ? ' mobile-sheet' : ''}`}
             data-dialog-id={id}
             data-dialog-width={dialogRef.current?.offsetWidth}
             data-dialog-height={dialogRef.current?.offsetHeight}
@@ -96,6 +113,23 @@ export function BaseDraggableDialog({
             {...dragAttributes}
         >
             {renderHeader && renderHeader(listeners, attributes, isDragging)}
+            {isMobile && onContextMenu && (
+                <button
+                    type="button"
+                    className="mobile-sheet-close"
+                    aria-label="Close dialog"
+                    data-testid="mobile-sheet-close"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        // Dialogs already close on right-click; on a touch screen the visible ✕ replays that same
+                        // context-menu close path so every dialog closes the same way.
+                        dialogRef.current?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+                    }}
+                >
+                    ✕
+                </button>
+            )}
             <div className="draggable-dialog-content">
                 {children}
             </div>

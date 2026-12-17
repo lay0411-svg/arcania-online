@@ -2,6 +2,7 @@ import type { Game } from 'phaser';
 import { NATIVE_OVERLAY_RESIZE_REQUESTED } from '../constants/EventNames';
 import { EventBus } from '../game/EventBus';
 import { setIsFullscreen } from '../ui/store/ControlsDialog.store';
+import { computeContainScale, isMobileViewport } from './ViewportUtils';
 
 let fullscreenResizeHandler: (() => void) | undefined;
 let fullscreenHandlersBound = false;
@@ -48,7 +49,14 @@ export function applyGameWindowSizePercent(percent: number, game?: Game | null):
     const canvas = activeGame?.canvas ?? container.querySelector('canvas');
     const baseWidth = activeGame ? Number(activeGame.config.width) : canvas instanceof HTMLCanvasElement ? canvas.width : 1024;
     const baseHeight = activeGame ? Number(activeGame.config.height) : canvas instanceof HTMLCanvasElement ? canvas.height : 576;
-    const scale = percent / 100;
+    // Desktop keeps the saved game-window size percentage. Mobile (≤768px or touch) always fits the whole canvas in
+    // the viewport so portrait 390×844 and landscape 844×390 never crop or overflow the map.
+    let scale = percent / 100;
+    if (isMobileViewport()) {
+        const viewportWidth = window.visualViewport?.width ?? window.innerWidth;
+        const viewportHeight = window.visualViewport?.height ?? window.innerHeight;
+        scale = computeContainScale(viewportWidth, viewportHeight, baseWidth, baseHeight);
+    }
 
     container.style.setProperty('--game-window-scale', String(scale));
     container.style.setProperty('--game-canvas-base-width', `${baseWidth}px`);

@@ -100,6 +100,14 @@ public class GameWorldPlayer : GameWorldActionableEntity {
     private string characterName = "";
     /// <summary>Set once when the server refuses an admin-only packet from this non-GM player, so the notice is not repeated per packet.</summary>
     private bool adminRejectionNotified;
+    /// <summary>Monotonic counter bumped whenever state a save must persist changes (Phase 2-4 auto-save dirty tracking).</summary>
+    private long saveRevision;
+    /// <summary>Optional server callback invoked when <see cref="MarkStateDirty"/> runs, so the auto-save loop learns of the event promptly.</summary>
+    private readonly Action<Guid>? stateDirtyNotification;
+    /// <summary>Server time of the last damage this player dealt or took; null until the first combat action (Phase 2-4 MP regen).</summary>
+    private DateTimeOffset? lastCombatActivityUtc;
+    /// <summary>Fractional MP carried between out-of-combat regeneration ticks so a rate below 1 MP/s still accrues.</summary>
+    private double manaRegenAccumulator;
     public Guid SessionId { get; }
     public long PlayerId { get; }
 
@@ -129,6 +137,8 @@ public class GameWorldPlayer : GameWorldActionableEntity {
     public int DamageReductionPercent => Server.Leveling.LevelRules.DamageReductionPercent(level);
     /// <summary>True when the character cannot gain another level.</summary>
     public bool IsMaxLevel => level >= Server.Leveling.LevelRules.MaxLevel;
+    /// <summary>Counter bumped on every change a save must persist; lets tests and the auto-save loop see dirty state.</summary>
+    public long SaveRevision => saveRevision;
     /// <summary>True when <see cref="hp"/> is below 1 (lethal threshold).</summary>
     public bool IsDead => hp < 1;
     public bool Disconnected { get; private set; }
@@ -229,7 +239,8 @@ public class GameWorldPlayer : GameWorldActionableEntity {
         Server.MovementSpeedViolationCheckConfig violationCheckConfig,
         int pingVarianceSampleSize,
         double antiHackTimingLagFactor,
-        bool isGm = false) {
+        bool isGm = false,
+        Action<Guid>? stateDirtyNotification = null) {
         ArgumentNullException.ThrowIfNull(sendMessage);
         ArgumentNullException.ThrowIfNull(requestDisconnect);
         ArgumentNullException.ThrowIfNull(requestWorldChange);
@@ -239,6 +250,7 @@ public class GameWorldPlayer : GameWorldActionableEntity {
         SessionId = sessionId;
         PlayerId = BitConverter.ToInt64(sessionId.ToByteArray(), 0);
         IsGm = isGm;
+        this.stateDirtyNotification = stateDirtyNotification;
         this.interruptLogoutDueToCombat = interruptLogoutDueToCombat;
         this.requestWorldChange = requestWorldChange;
         this.movementSpeedViolationCheckConfig = violationCheckConfig;
@@ -393,6 +405,90 @@ public class GameWorldPlayer : GameWorldActionableEntity {
         lastSpellCastStartMs = null;
     }
 
+    /// <summary>
+    /// Marks the player's persisted state as changed (experience, inventory, HP/MP, …) and notifies the server's
+    /// auto-save tracker. Cheap: the notification only flips a dirty flag; the state itself is captured by the saver.
+    /// </summary>
+    public void MarkStateDirty() {
+        saveRevision++;
+        stateDirtyNotification?.Invoke(SessionId);
+    }
+
+    /// <summary>Records that this player dealt or took damage at <paramref name="nowUtc"/> (combat state for MP regeneration).</summary>
+    public void RecordCombatActivity(DateTimeOffset nowUtc) {
+        lastCombatActivityUtc = nowUtc;
+    }
+
+    /// <summary>Server time of the last damage this player dealt or took; null until the first combat action.</summary>
+    public DateTimeOffset? LastCombatActivityUtc => lastCombatActivityUtc;
+
+    /// <summary>True while less than <paramref name="outOfCombatDelay"/> has passed since the last damage dealt or taken.</summary>
+    public bool IsInCombat(DateTimeOffset nowUtc, TimeSpan outOfCombatDelay) {
+        if (outOfCombatDelay <= TimeSpan.Zero || !lastCombatActivityUtc.HasValue) {
+            return false;
+        }
+
+        return nowUtc < lastCombatActivityUtc.Value + outOfCombatDelay;
+    }
+
+    /// <summary>
+    /// Applies one natural MP regeneration tick (Phase 2-4). While the player is in combat (or dead) nothing is restored
+    /// and no fraction is carried; once out of combat, <paramref name="elapsed"/> seconds at
+    /// <see cref="ManaRegenConfig.MaxMpPercentPerSecond"/> of max MP is added to a fractional accumulator and whole points
+    /// are restored (clamped at max MP). Returns the MP actually restored this tick.
+    /// </summary>
+    public int TickManaRegen(DateTimeOffset nowUtc, TimeSpan elapsed, ManaRegenConfig policy) {
+        ArgumentNullException.ThrowIfNull(policy);
+        if (!policy.Enabled) {
+            return 0;
+        }
+
+        if (IsInCombat(nowUtc, TimeSpan.FromSeconds(policy.OutOfCombatDelaySeconds))) {
+            manaRegenAccumulator = 0;
+            return 0;
+        }
+
+        return ApplyManaRegen(elapsed, policy);
+    }
+
+    /// <summary>Applies the out-of-combat regeneration math for <paramref name="elapsed"/> without the combat check.</summary>
+    public int ApplyManaRegen(TimeSpan elapsed, ManaRegenConfig policy) {
+        ArgumentNullException.ThrowIfNull(policy);
+        if (!policy.Enabled || IsDead || elapsed <= TimeSpan.Zero || maxMp <= 0 || policy.MaxMpPercentPerSecond <= 0) {
+            return 0;
+        }
+
+        if (mp >= maxMp) {
+            manaRegenAccumulator = 0;
+            return 0;
+        }
+
+        var raw = maxMp * (policy.MaxMpPercentPerSecond / 100.0) * elapsed.TotalSeconds;
+        manaRegenAccumulator += raw;
+        var whole = (int)Math.Floor(manaRegenAccumulator);
+        if (whole <= 0) {
+            return 0;
+        }
+
+        var restored = Math.Min(whole, maxMp - mp);
+        manaRegenAccumulator -= whole;
+        if (restored > 0) {
+            mp += restored;
+            MarkStateDirty();
+        }
+
+        if (mp >= maxMp) {
+            manaRegenAccumulator = 0;
+        }
+
+        return restored;
+    }
+
+    /// <summary>Drops any fractional MP accrued between ticks (called while in combat so combat never banks regen).</summary>
+    public void ResetManaRegenAccumulator() {
+        manaRegenAccumulator = 0;
+    }
+
     public void SetInitialState(int x, int y) {
         SetGridPosition(x, y);
         level = 1;
@@ -510,6 +606,7 @@ public class GameWorldPlayer : GameWorldActionableEntity {
         }
 
         experience = Math.Min(experience, Server.Leveling.LevelRules.MaxExperienceAt(level));
+        MarkStateDirty();
         return reached;
     }
 
@@ -537,7 +634,11 @@ public class GameWorldPlayer : GameWorldActionableEntity {
             return;
         }
 
+        var before = hp;
         hp = Math.Max(0, hp - damage);
+        if (hp != before) {
+            MarkStateDirty();
+        }
     }
 
     /// <summary>True when this character can pay <paramref name="cost"/> MP right now (a cost of 0 or less is always affordable).</summary>
@@ -556,6 +657,7 @@ public class GameWorldPlayer : GameWorldActionableEntity {
         }
 
         mp -= cost;
+        MarkStateDirty();
         return true;
     }
 
@@ -576,6 +678,10 @@ public class GameWorldPlayer : GameWorldActionableEntity {
 
         var before = hp;
         hp = Math.Min(maxHp, (int)Math.Min(int.MaxValue, (long)hp + amount));
+        if (hp != before) {
+            MarkStateDirty();
+        }
+
         return hp - before;
     }
 
@@ -587,6 +693,10 @@ public class GameWorldPlayer : GameWorldActionableEntity {
 
         var before = mp;
         mp = Math.Min(maxMp, (int)Math.Min(int.MaxValue, (long)mp + amount));
+        if (mp != before) {
+            MarkStateDirty();
+        }
+
         return mp - before;
     }
 
@@ -597,8 +707,12 @@ public class GameWorldPlayer : GameWorldActionableEntity {
 
     /// <summary>Restores HP and MP to max after resurrection; clears dead state.</summary>
     public void ApplyResurrection() {
+        var changed = hp != maxHp || mp != maxMp;
         hp = maxHp;
         mp = maxMp;
+        if (changed) {
+            MarkStateDirty();
+        }
     }
 
     public void SetPosition(int x, int y) {

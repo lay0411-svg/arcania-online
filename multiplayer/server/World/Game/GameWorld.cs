@@ -156,6 +156,10 @@ public sealed class GameWorld : IWorkerWorld {
     private readonly Dictionary<(int X, int Y), Mmorpg.Network.GroundStateCell> groundStatesEnteredByCellScratch = new();
     private readonly Dictionary<(int X, int Y), GroundStateCellRemoved> groundStatesLeftByCellScratch = new();
     private readonly Random monsterAiRandom = new();
+    /// <summary>Clock used for the Phase 2-4 MP regen tick and combat window; injectable so tests can move time.</summary>
+    private readonly TimeProvider clock;
+    private readonly ManaRegenConfig manaRegen;
+    private DateTimeOffset lastManaRegenTickUtc;
     /// <summary>Drop rows per catalog monster id, resolved once from <c>Monsters.json</c> and <c>DropTables.json</c>.</summary>
     private readonly IReadOnlyDictionary<int, MonsterDropEntryConfig[]> monsterDrops;
     private readonly IDropRandom dropRandom;
@@ -193,6 +197,9 @@ public sealed class GameWorld : IWorkerWorld {
     /// <summary>Registered world id (matches config and client routing).</summary>
     public string Id => id;
 
+    /// <summary>Clock the world uses for time-windowed rules (MP regeneration, combat state).</summary>
+    public TimeProvider Clock => clock;
+
     /// <summary>Map asset name this world was loaded from (for example <c>aresden</c>).</summary>
     public string MapName => map;
 
@@ -211,7 +218,8 @@ public sealed class GameWorld : IWorkerWorld {
         IReadOnlyList<GameWorldTeleportSet>? teleportLocs = null,
         IReadOnlyList<GameWorldNpcPlacementConfig>? initialNpcs = null,
         IReadOnlyDictionary<int, MonsterDropEntryConfig[]>? monsterDrops = null,
-        IDropRandom? dropRandom = null) {
+        IDropRandom? dropRandom = null,
+        TimeProvider? clock = null) {
         if (string.IsNullOrWhiteSpace(id)) {
             throw new ArgumentException("Game world id is required.", nameof(id));
         }
@@ -240,6 +248,9 @@ public sealed class GameWorld : IWorkerWorld {
         this.music = music;
         this.occupancyTracker = occupancyTracker;
         this.settings = settings;
+        this.clock = clock ?? TimeProvider.System;
+        this.manaRegen = settings.ResolveManaRegen();
+        this.lastManaRegenTickUtc = this.clock.GetUtcNow();
         this.teleportLocs = teleportLocs ?? Array.Empty<GameWorldTeleportSet>();
         viewRadiusX = settings.Radius.ViewRadiusX;
         viewRadiusY = settings.Radius.ViewRadiusY;
@@ -265,6 +276,9 @@ public sealed class GameWorld : IWorkerWorld {
             }
         }
         scheduler.SetInterval(1000, RunPingVarianceCheck);
+        if (manaRegen.Enabled && manaRegen.MaxMpPercentPerSecond > 0) {
+            scheduler.SetInterval(manaRegen.TickIntervalMs, RunManaRegenTick);
+        }
         incomingMessages = Channel.CreateBounded<GameWorldMessage>(new BoundedChannelOptions(incomingQueueSize) {
             FullMode = BoundedChannelFullMode.Wait,
             SingleReader = true,
@@ -498,6 +512,9 @@ public sealed class GameWorld : IWorkerWorld {
                 case SavePlayerStateRequestMessage savePlayerStateRequestMessage:
                     HandleSavePlayerStateRequest(savePlayerStateRequestMessage);
                     break;
+                case CapturePlayerSaveSnapshotMessage capturePlayerSaveSnapshotMessage:
+                    HandleCapturePlayerSaveSnapshot(capturePlayerSaveSnapshotMessage);
+                    break;
                 case TransferPlayerOutMessage transferPlayerOutMessage:
                     HandleTransferPlayerOut(transferPlayerOutMessage);
                     break;
@@ -525,7 +542,8 @@ public sealed class GameWorld : IWorkerWorld {
             connectedMessage.InterruptLogoutDueToCombat,
             connectedMessage.PersistedState?.X,
             connectedMessage.PersistedState?.Y,
-            connectedMessage.IsGm);
+            connectedMessage.IsGm,
+            connectedMessage.StateDirtyNotification);
         player.SetCharacterName(connectedMessage.CharacterName);
         if (connectedMessage.PersistedState is not null) {
             player.ApplyPersistedState(connectedMessage.PersistedState);
@@ -646,7 +664,8 @@ public sealed class GameWorld : IWorkerWorld {
             transferPlayerInMessage.InterruptLogoutDueToCombat,
             transferPlayerInMessage.SpawnX,
             transferPlayerInMessage.SpawnY,
-            transferPlayerInMessage.IsGm);
+            transferPlayerInMessage.IsGm,
+            transferPlayerInMessage.StateDirtyNotification);
         player.ApplyPersistedState(transferPlayerInMessage.Player.State);
         Console.WriteLine($"[GameWorld:{id}] Player transferred in. Players on world: {playersBySessionId.Count}");
         Spawn.CompletePlayerJoin(gameWorldRef, player, includeSpellsInInitialState: false);
@@ -660,6 +679,17 @@ public sealed class GameWorld : IWorkerWorld {
         }
 
         savePlayerStateRequestMessage.Completion.TrySetResult(player.CreatePersistenceState(id));
+    }
+
+    /// <summary>Returns the player's latest snapshot together with its dirty revision for the Phase 2-4 auto-save loop.</summary>
+    private void HandleCapturePlayerSaveSnapshot(CapturePlayerSaveSnapshotMessage capturePlayerSaveSnapshotMessage) {
+        if (!playersBySessionId.TryGetValue(capturePlayerSaveSnapshotMessage.SessionId, out var player)) {
+            capturePlayerSaveSnapshotMessage.Completion.TrySetResult(null);
+            return;
+        }
+
+        capturePlayerSaveSnapshotMessage.Completion.TrySetResult(
+            new PlayerSaveSnapshot(player.CreatePersistenceState(id), player.SaveRevision));
     }
 
     /// <summary>Routes deserialized client payloads to movement, combat, ping, world change, or admin occupancy requests.</summary>
@@ -851,6 +881,39 @@ public sealed class GameWorld : IWorkerWorld {
 
     private void RunPingVarianceCheck() {
         Ping.CheckPingVarianceAndDisconnectExcessive(gameWorldRef);
+    }
+
+    /// <summary>
+    /// Phase 2-4 MP natural regeneration: one tick for every connected, living player. Runs from the world scheduler on
+    /// the worker thread, so MP is only ever changed here and nowhere else. A player within
+    /// <see cref="ManaRegenConfig.OutOfCombatDelaySeconds"/> of their last damage dealt or taken regenerates nothing;
+    /// otherwise the elapsed time at <see cref="ManaRegenConfig.MaxMpPercentPerSecond"/> of max MP is applied and the
+    /// client gets one <see cref="HpUpdated"/> when the gauge actually changed.
+    /// </summary>
+    public void RunManaRegenTick() {
+        var now = clock.GetUtcNow();
+        var elapsed = now - lastManaRegenTickUtc;
+        lastManaRegenTickUtc = now;
+        if (!manaRegen.Enabled || elapsed <= TimeSpan.Zero) {
+            return;
+        }
+
+        // A suspended or stalled server must not pay out minutes of regeneration in one burst.
+        var maxElapsed = TimeSpan.FromSeconds(Math.Max(1.0, manaRegen.TickIntervalMs / 1000.0) * 5);
+        if (elapsed > maxElapsed) {
+            elapsed = maxElapsed;
+        }
+
+        foreach (var player in playersBySessionId.Values) {
+            if (player.Disconnected || player.IsDead) {
+                continue;
+            }
+
+            var restored = player.TickManaRegen(now, elapsed, manaRegen);
+            if (restored > 0) {
+                NetworkManager.SendToPlayer(player, NetworkManager.CreateHpUpdated(player.Hp, player.MaxHp, player.Mp, player.MaxMp));
+            }
+        }
     }
 
     public IEnumerable<GameWorldPlayer> EnumerateConnectedPlayers() => playersBySessionId.Values;
@@ -1335,7 +1398,8 @@ public sealed class GameWorld : IWorkerWorld {
         Action interruptLogoutDueToCombat,
         int? preferredSpawnX = null,
         int? preferredSpawnY = null,
-        bool isGm = false) {
+        bool isGm = false,
+        Action<Guid>? stateDirtyNotification = null) {
         var spawnLocation = preferredSpawnX.HasValue && preferredSpawnY.HasValue
             ? Spawn.GetSpawnLocation(gameWorldRef, preferredSpawnX.Value, preferredSpawnY.Value)
             : Spawn.GetSpawnLocation(gameWorldRef);
@@ -1349,7 +1413,8 @@ public sealed class GameWorld : IWorkerWorld {
             settings.MovementSpeedViolationsChecker,
             settings.Ping.VarianceSampleSize,
             settings.Timings.AntiHackTimingLagFactor,
-            isGm);
+            isGm,
+            stateDirtyNotification);
         player.SetInitialState(spawnLocation.X, spawnLocation.Y);
         occupancyTracker.SetOccupied(spawnLocation.X, spawnLocation.Y);
         playersBySessionId[sessionId] = player;

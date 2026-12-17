@@ -29,7 +29,8 @@ internal sealed class TestWorld : IDisposable {
         IReadOnlyList<GameWorldTeleportSet>? teleportLocs = null,
         IReadOnlyList<GameWorldDwellAreaConfig>? dwellAreas = null,
         IDropRandom? dropRandom = null,
-        IReadOnlyDictionary<int, MonsterDropEntryConfig[]>? monsterDrops = null) {
+        IReadOnlyDictionary<int, MonsterDropEntryConfig[]>? monsterDrops = null,
+        TimeProvider? clock = null) {
         this.data = data ?? ServerTestData.Instance;
         Occupancy = this.data.CreateOccupancy(map);
         worker = new WorldWorker("test-worker", TimeSpan.FromMilliseconds(20));
@@ -47,7 +48,8 @@ internal sealed class TestWorld : IDisposable {
             dwellAreas,
             teleportLocs: teleportLocs,
             monsterDrops: monsterDrops ?? this.data.MonsterDropsByMonsterId,
-            dropRandom: dropRandom ?? SystemDropRandom.Shared);
+            dropRandom: dropRandom ?? SystemDropRandom.Shared,
+            clock: clock);
         Arena.AttachToWorker(worker);
     }
 

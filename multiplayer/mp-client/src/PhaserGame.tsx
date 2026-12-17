@@ -8,6 +8,7 @@ import { NativeOverlayCanvas } from './ui/overlays/NativeOverlayCanvas';
 import { setWindowFocused } from './utils/RegistryUtils';
 import { applyGameWindowSizePercent } from './utils/RendererUtils';
 import { getGameWindowSizePercent } from './ui/store/CameraDialog.store';
+import { subscribeMobileViewport } from './utils/ViewportUtils';
 import './ui/rpg-ui.css';
 
 /**
@@ -62,6 +63,31 @@ export const PhaserGame = forwardRef<IRefPhaserGame, IProps>(function PhaserGame
             }
         }
     }, [ref]);
+
+    // Mobile: keep the fitted canvas and the mobile-ui root class current across resize / rotation / pointer change.
+    useEffect(() => {
+        const refreshLayout = () => {
+            const activeGame = game.current;
+            if (!activeGame) {
+                return;
+            }
+            applyGameWindowSizePercent(getGameWindowSizePercent(), activeGame);
+        };
+
+        const unsubscribeViewport = subscribeMobileViewport((mobile) => {
+            document.documentElement.classList.toggle('mobile-ui', mobile);
+            refreshLayout();
+        });
+        window.addEventListener('resize', refreshLayout);
+        window.addEventListener('orientationchange', refreshLayout);
+        window.visualViewport?.addEventListener('resize', refreshLayout);
+        return () => {
+            unsubscribeViewport();
+            window.removeEventListener('resize', refreshLayout);
+            window.removeEventListener('orientationchange', refreshLayout);
+            window.visualViewport?.removeEventListener('resize', refreshLayout);
+        };
+    }, []);
 
     useEffect(() => {
         const isPhaserTarget = (target: EventTarget | null) => {

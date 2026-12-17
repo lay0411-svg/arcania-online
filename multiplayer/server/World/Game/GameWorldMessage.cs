@@ -88,7 +88,17 @@ public sealed record PlayerConnectedMessage(
     /// <summary>Clears pending logout and notifies client when combat damage cancels a timed logout.</summary>
     Action InterruptLogoutDueToCombat,
     /// <summary>True when the authenticated session holds GM authority; defaults to least privilege.</summary>
-    bool IsGm = false) : GameWorldMessage;
+    bool IsGm = false,
+    /// <summary>Phase 2-4: called on the world thread when this player's persisted state becomes dirty (exp, loot, HP/MP, …).</summary>
+    Action<Guid>? StateDirtyNotification = null) : GameWorldMessage;
+
+/// <summary>Snapshot of a player's persistent state plus the world's dirty counter at capture time (Phase 2-4 auto-save).</summary>
+public sealed record PlayerSaveSnapshot(PlayerPersistenceState State, long Revision);
+
+/// <summary>Ask a world to snapshot a player's state and dirty revision for the auto-save loop in <c>Server.cs</c>.</summary>
+public sealed record CapturePlayerSaveSnapshotMessage(
+    Guid SessionId,
+    TaskCompletionSource<PlayerSaveSnapshot?> Completion) : GameWorldMessage;
 
 /// <summary>Existing in-world player attached a new socket after disconnect grace.</summary>
 /// <remarks><see cref="IsGm"/> re-applies the server-resolved session authority so a reconnect cannot keep stale GM rights.</remarks>
@@ -132,4 +142,6 @@ public sealed record TransferPlayerInMessage(
     Action<WorldTransferDestination> RequestWorldChange,
     Action InterruptLogoutDueToCombat,
     /// <summary>True when the authenticated session holds GM authority; defaults to least privilege.</summary>
-    bool IsGm = false) : GameWorldMessage;
+    bool IsGm = false,
+    /// <summary>Phase 2-4: called on the world thread when the transferred player's persisted state becomes dirty.</summary>
+    Action<Guid>? StateDirtyNotification = null) : GameWorldMessage;

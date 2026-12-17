@@ -28,6 +28,14 @@ public sealed record CharacterSavePolicy(
         DefaultMaxRecentRequestIds);
 }
 
+/// <summary>Result of a server-initiated save (auto-save, disconnect flush, world transfer, shutdown flush).</summary>
+/// <param name="Succeeded">True only when the store confirmed the write.</param>
+/// <param name="SaveVersion">Stored save version after a success, or the latest known version on a failure.</param>
+/// <param name="Result">Machine-readable outcome (Ok, StaleVersion, NotOwned, InvalidState, Failed, …).</param>
+/// <param name="Message">Failure text for logs; empty on success.</param>
+/// <param name="Attempts">How many capture+write attempts were made (a stale-version conflict is retried with a fresh snapshot).</param>
+public sealed record ServerSaveOutcome(bool Succeeded, long SaveVersion, SaveCharacterResult Result, string Message, int Attempts);
+
 /// <summary>
 /// Handles the client's <c>SaveCharacterRequest</c> packets: validates the request, stops duplicates and stale versions,
 /// limits abnormal save frequency, captures the server-authoritative character state, writes it through
@@ -199,6 +207,89 @@ public sealed class CharacterSaveCoordinator {
 
             gate.Remember(requestId, ack, policy.MaxRecentRequestIds);
             return ack;
+        } finally {
+            gate.Semaphore.Release();
+        }
+    }
+
+    /// <summary>How many times a server-initiated save re-reads and re-captures after a stale-version conflict.</summary>
+    public const int MaxAuthoritativeSaveAttempts = 3;
+
+    /// <summary>
+    /// Saves the server-authoritative state of one character (Phase 2-4 auto-save, disconnect/world-transfer/shutdown
+    /// flush). Unlike <see cref="HandleAsync"/> this is not a client request: there is no request id, dedupe cache or
+    /// frequency limit, but it runs under the same per-character gate so client and server saves are strictly
+    /// serialized and each write carries the version read inside the gate (optimistic concurrency). If another process
+    /// moved the row between the read and the write, the conflict is reported as <c>StaleVersion</c> and the snapshot is
+    /// re-captured against the new version instead of overwriting newer data with an older snapshot.
+    /// </summary>
+    /// <remarks>A failed attempt never updates the cached version and is never reported as a success; the caller
+    /// (auto-save loop / shutdown) decides whether to retry.</remarks>
+    public async Task<ServerSaveOutcome> SaveAuthoritativeAsync(
+        long accountId,
+        string? characterId,
+        Func<CancellationToken, Task<PlayerPersistenceState?>> captureState,
+        CancellationToken cancellationToken = default) {
+        ArgumentNullException.ThrowIfNull(captureState);
+
+        if (accountId <= 0 || !CharacterIds.IsValidId(characterId)) {
+            return new ServerSaveOutcome(false, 0, SaveCharacterResult.Unauthenticated, "An authenticated character session is required.", 0);
+        }
+
+        var gate = gates.GetOrAdd(characterId!, _ => new CharacterGate());
+        await gate.Semaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try {
+            var lastVersion = gate.LastKnownVersion;
+            var lastMessage = string.Empty;
+            for (var attempt = 1; attempt <= MaxAuthoritativeSaveAttempts; attempt++) {
+                var current = await characters.FindAsync(accountId, characterId, CancellationToken.None).ConfigureAwait(false);
+                if (current is null) {
+                    return new ServerSaveOutcome(false, lastVersion, SaveCharacterResult.NotOwned, CharacterMessages.NotOwned, attempt);
+                }
+
+                gate.LastKnownVersion = current.SaveVersion;
+                lastVersion = current.SaveVersion;
+
+                PlayerPersistenceState? captured;
+                try {
+                    captured = await captureState(CancellationToken.None).ConfigureAwait(false);
+                } catch (Exception ex) when (ex is not OperationCanceledException) {
+                    Console.Error.WriteLine(
+                        $"[Server] Authoritative save for character '{characterId}': capture failed: {ex.Message}");
+                    return new ServerSaveOutcome(false, lastVersion, SaveCharacterResult.Failed, "The character state could not be read.", attempt);
+                }
+
+                if (captured is null) {
+                    return new ServerSaveOutcome(false, lastVersion, SaveCharacterResult.Failed, "The character state is not available to save.", attempt);
+                }
+
+                var saved = await characters.SaveWithVersionAsync(
+                    accountId,
+                    characterId,
+                    captured,
+                    current.SaveVersion,
+                    CancellationToken.None).ConfigureAwait(false);
+                if (saved.Succeeded && saved.Character is not null) {
+                    gate.LastKnownVersion = saved.Character.SaveVersion;
+                    return new ServerSaveOutcome(true, saved.Character.SaveVersion, SaveCharacterResult.Ok, string.Empty, attempt);
+                }
+
+                var failure = saved.Error switch {
+                    CharacterSaveError.NotOwned => SaveCharacterResult.NotOwned,
+                    CharacterSaveError.InvalidState => SaveCharacterResult.InvalidState,
+                    CharacterSaveError.StaleVersion => SaveCharacterResult.StaleVersion,
+                    _ => SaveCharacterResult.Failed,
+                };
+                lastMessage = saved.Message ?? "Save failed.";
+                if (failure != SaveCharacterResult.StaleVersion) {
+                    return new ServerSaveOutcome(false, lastVersion, failure, lastMessage, attempt);
+                }
+
+                // Another writer (e.g. a manual save from another connection) moved the row. Re-read the version and
+                // capture a fresh snapshot next round rather than writing this now-stale snapshot over newer data.
+            }
+
+            return new ServerSaveOutcome(false, lastVersion, SaveCharacterResult.StaleVersion, lastMessage, MaxAuthoritativeSaveAttempts);
         } finally {
             gate.Semaphore.Release();
         }

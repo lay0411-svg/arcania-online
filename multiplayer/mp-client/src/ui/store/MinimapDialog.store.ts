@@ -1,4 +1,5 @@
 import { EventBus } from '../../game/EventBus';
+import { isMobileViewport } from '../../utils/ViewportUtils';
 import { createDialogStore } from './utils';
 import { CachedMinimap } from '../../Types';
 import { Minimap } from '../../constants/Assets';
@@ -32,7 +33,9 @@ interface MinimapDialogState {
 }
 
 const initialState: MinimapDialogState = {
-    isOpen: true,
+    // Desktop opens the minimap by default; on a phone it starts closed (it would cover most of the fitted map band)
+    // and is reachable from the More menu.
+    isOpen: !isMobileViewport(),
     minimapAvailable: true,
     minimapImage: undefined,
     minimapScale: 0,

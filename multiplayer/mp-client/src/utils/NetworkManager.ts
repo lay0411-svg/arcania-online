@@ -65,7 +65,7 @@ import {
 } from '../proto/generated/network';
 import { CharacterSaveManager, type CharacterSaveState } from './CharacterSaveManager';
 import { EventBus, type ToastRequestedEvent } from '../game/EventBus';
-import { LOAD_PLAYER_ITEM_APPEARANCE_ASSETS_ON_DEMAND } from '../Config';
+import { LOAD_PLAYER_ITEM_APPEARANCE_ASSETS_ON_DEMAND, resolveClientAutoSaveIntervalMs } from '../Config';
 import { runSafeSync } from './SafeEntry';
 import {
     CAST_AOE_SPELL_RECEIVED,
@@ -434,6 +434,16 @@ export class NetworkManager {
     private logoutIntervalId: ReturnType<typeof setInterval> | undefined;
     /** Phase 1-4 save ACK tracking: only a success ACK marks the character saved; failures stay retryable. */
     private readonly characterSaveManager = new CharacterSaveManager();
+    /** Phase 2-4 client auto-save timer (periodic SaveCharacterRequest while the socket is open). */
+    private clientAutoSaveIntervalId: ReturnType<typeof setInterval> | undefined;
+    private readonly handleVisibilityForAutoSave = () => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+            this.requestAutoSaveTick();
+        }
+    };
+    private readonly handlePageHideForAutoSave = () => {
+        this.requestAutoSaveTick();
+    };
     private pendingSpawnProtectionForSelf = false;
     private pendingInitialGameWorldState: InitialGameWorldStateEventData | undefined;
     private latestInventorySnapshot: InventorySnapshotEventData | undefined;
@@ -859,6 +869,50 @@ export class NetworkManager {
         this.requestCharacterSave();
     }
 
+    /**
+     * Phase 2-4 client auto-save: while the session is open, ask the server to save on a timer and when the page is
+     * hidden / closed. It only sends when the socket is open and no save is already in flight, so it never duplicates
+     * the in-flight request; a failed save stays retryable until the next tick or the player's retry.
+     */
+    private requestAutoSaveTick(): void {
+        if (!this.socket || this.socket.readyState !== WebSocket.OPEN) {
+            return;
+        }
+        if (this.logoutPending || this.characterSaveManager.isSaving()) {
+            return;
+        }
+        this.requestCharacterSave();
+    }
+
+    private startClientAutoSave(): void {
+        if (this.clientAutoSaveIntervalId !== undefined) {
+            return;
+        }
+        const intervalMs = resolveClientAutoSaveIntervalMs();
+        this.clientAutoSaveIntervalId = setInterval(() => {
+            runSafeSync('NetworkManager:clientAutoSave', () => this.requestAutoSaveTick());
+        }, intervalMs);
+        if (typeof document !== 'undefined') {
+            document.addEventListener('visibilitychange', this.handleVisibilityForAutoSave);
+        }
+        if (typeof window !== 'undefined') {
+            window.addEventListener('pagehide', this.handlePageHideForAutoSave);
+        }
+    }
+
+    private stopClientAutoSave(): void {
+        if (this.clientAutoSaveIntervalId !== undefined) {
+            clearInterval(this.clientAutoSaveIntervalId);
+            this.clientAutoSaveIntervalId = undefined;
+        }
+        if (typeof document !== 'undefined') {
+            document.removeEventListener('visibilitychange', this.handleVisibilityForAutoSave);
+        }
+        if (typeof window !== 'undefined') {
+            window.removeEventListener('pagehide', this.handlePageHideForAutoSave);
+        }
+    }
+
     /** Latest save state for the UI. */
     public getCharacterSaveState(): CharacterSaveState {
         return this.characterSaveManager.getState();
@@ -973,6 +1027,7 @@ export class NetworkManager {
                 return;
             }
 
+            this.stopClientAutoSave();
             this.clearPingInterval();
             this.clearLogoutCountdown();
             this.pendingPingSequence = undefined;
@@ -1444,6 +1499,8 @@ export class NetworkManager {
     }
 
     private handleInitialState(data: InitialState): void {
+        // First authoritative state of this session: arm the client auto-save timer (also on reconnect).
+        this.startClientAutoSave();
         this.selfPlayerId = String(data.playerId);
         this.npcDirectoryByCatalogId.clear();
         for (const row of data.npcDirectory) {

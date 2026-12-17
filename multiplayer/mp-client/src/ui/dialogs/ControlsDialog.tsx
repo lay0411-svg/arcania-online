@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useStore } from '@tanstack/react-store';
 import { DraggableDialog } from './DraggableDialog';
+import { MobileControls } from './MobileControls';
+import { useIsMobileViewport } from '../hooks/useIsMobileViewport';
 import { RpgButton } from '../components/RpgButton';
 import type { IRefPhaserGame } from '../../PhaserGame';
 import { togglePhaserFullscreen } from '../../utils/RendererUtils';
@@ -31,7 +33,20 @@ interface ControlsDialogProps {
     onBringToFront?: () => void;
 }
 
-export function ControlsDialog({
+/**
+ * Controls entry point: on desktop it is the classic draggable Controls window; on a mobile viewport (≤768px or touch)
+ * it becomes the bottom icon bar + thumb action cluster (Phase 2-4), so the window no longer covers the map.
+ */
+export function ControlsDialog(props: ControlsDialogProps) {
+    const isMobile = useIsMobileViewport();
+    if (isMobile) {
+        return <MobileControls {...props} />;
+    }
+
+    return <DesktopControls {...props} />;
+}
+
+function DesktopControls({
     position,
     phaserRef,
     zIndex,

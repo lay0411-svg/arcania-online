@@ -269,7 +269,7 @@ public sealed class MonsterDropTests {
             dropRandom: new ScriptedDropRandom(0.0, 1));
         var gm = world.JoinPlayer("gm-player", isGm: true);
         var fighter = world.JoinPlayer("fighter");
-        var ogre = Assert.Single(world.Arena.EnumerateMonsters().Where(monster => monster.CatalogMonsterId == 47 && !monster.Dead));
+        var ogre = Assert.Single(world.Arena.EnumerateMonsters(), monster => monster.CatalogMonsterId == 47 && !monster.Dead);
         var fighterEntity = world.Player(fighter);
 
         // The ogre is hostile and chases, so wait until it is inside melee reach before the hit is accepted.
@@ -306,7 +306,7 @@ public sealed class MonsterDropTests {
         session.ClearMessages();
         PickUp(world, session, player.PosX, player.PosY, itemUid);
 
-        var carried = Assert.Single(player.InventoryManager.BagItems.Where(item => item.ItemUid == itemUid));
+        var carried = Assert.Single(player.InventoryManager.BagItems, item => item.ItemUid == itemUid);
         Assert.Equal(RedPotionId, carried.ItemId);
         Assert.Equal(2, carried.Quantity);
         var added = Assert.Single(session.All<ItemAddedToBag>());
@@ -400,7 +400,7 @@ public sealed class MonsterDropTests {
 
         PickUp(world, carrier, ownerPlayer.PosX, ownerPlayer.PosY, droppedUid);
 
-        var stack = Assert.Single(carrierPlayer.InventoryManager.BagItems.Where(item => item.ItemId == RedPotionId));
+        var stack = Assert.Single(carrierPlayer.InventoryManager.BagItems, item => item.ItemId == RedPotionId);
         Assert.Equal(carrierUid, stack.ItemUid);
         Assert.Equal(3, stack.Quantity);
         Assert.Equal(1, carrierPlayer.InventoryManager.BagEntryCount);
@@ -444,7 +444,7 @@ public sealed class MonsterDropTests {
         world.Send(session, packet);
         world.Send(session, packet);
 
-        var carried = Assert.Single(player.InventoryManager.BagItems.Where(item => item.ItemUid == itemUid));
+        var carried = Assert.Single(player.InventoryManager.BagItems, item => item.ItemUid == itemUid);
         Assert.Equal(2, carried.Quantity);
         Assert.Equal(1, session.CountArtefacts<ItemAddedToBag>());
     }
@@ -476,7 +476,7 @@ public sealed class MonsterDropTests {
 
         var saved = await world.RequestSave(session).Task;
         Assert.NotNull(saved);
-        var savedPotion = Assert.Single(saved!.BagItems!.Where(item => item.ItemId == RedPotionId));
+        var savedPotion = Assert.Single(saved!.BagItems!, item => item.ItemId == RedPotionId);
         Assert.Equal(itemUid, savedPotion.ItemUid);
         Assert.Equal(3, savedPotion.Quantity);
 
@@ -485,7 +485,7 @@ public sealed class MonsterDropTests {
         var rejoin = reloaded.JoinPlayer("rainer", persistedState: saved);
         var reloadedPlayer = reloaded.Player(rejoin);
 
-        var reloadedPotion = Assert.Single(reloadedPlayer.InventoryManager.BagItems.Where(item => item.ItemId == RedPotionId));
+        var reloadedPotion = Assert.Single(reloadedPlayer.InventoryManager.BagItems, item => item.ItemId == RedPotionId);
         Assert.Equal(itemUid, reloadedPotion.ItemUid);
         Assert.Equal(3, reloadedPotion.Quantity);
         Assert.True(
@@ -536,7 +536,7 @@ public sealed class MonsterDropTests {
     }
 
     private static GameWorldMonster SingleSlime(TestWorld world) =>
-        Assert.Single(world.Arena.EnumerateMonsters().Where(monster => monster.CatalogMonsterId == 1 && !monster.Dead));
+        Assert.Single(world.Arena.EnumerateMonsters(), monster => monster.CatalogMonsterId == 1 && !monster.Dead);
 
     /// <summary>Attacks the monster until it dies and returns the cell it died on.</summary>
     private static (int X, int Y) Kill(TestWorld world, TestSession session, GameWorldMonster monster) {

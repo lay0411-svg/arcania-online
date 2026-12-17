@@ -123,6 +123,14 @@ var connectionAuthenticator = new ConnectionAuthenticator(
     settings.Admin);
 // Phase 1-4: client-initiated saves are answered with an ACK carrying the request id, result and stored save version.
 var characterSaveCoordinator = new CharacterSaveCoordinator(characterServices.Service, TimeProvider.System);
+// Phase 2-4: periodic + event-driven automatic saves share the coordinator's per-character gate and save_version guard.
+var autoSavePolicy = AutoSavePolicy.FromConfig(settings.ResolveAutoSave());
+var autoSave = new CharacterAutoSaveService(characterSaveCoordinator, autoSavePolicy, TimeProvider.System);
+Console.WriteLine(
+    $"[Server] Auto-save: " +
+    (autoSavePolicy.Enabled
+        ? $"enabled (interval {autoSavePolicy.Interval.TotalSeconds:0}s, event debounce {autoSavePolicy.EventDebounce.TotalMilliseconds:0}ms, max delay {autoSavePolicy.EventMaxDelay.TotalMilliseconds:0}ms, retries {autoSavePolicy.MaxRetries}, backoff {autoSavePolicy.RetryBaseDelay.TotalMilliseconds:0}-{autoSavePolicy.RetryMaxDelay.TotalMilliseconds:0}ms)."
+        : "disabled (manual, logout, disconnect and shutdown saves still run)."));
 Console.WriteLine($"[Server] Login tickets: single-use, {AuthTicketStore.TicketEntropyBits}-bit, lifetime {authTickets.Lifetime.TotalSeconds:0}s, in-memory only.");
 var bindHost = settings.ResolveBindHost();
 if (!settings.BindsToLoopbackOnly) {
@@ -177,6 +185,7 @@ ValueTask RouteClientPacketAsync(PlayerSession session, ClientMessage clientMess
 
 using var disconnectedPlayerCleanupCts = CancellationTokenSource.CreateLinkedTokenSource(appLifetime.ApplicationStopping);
 using var worldTransferCts = CancellationTokenSource.CreateLinkedTokenSource(appLifetime.ApplicationStopping);
+using var autoSaveCts = CancellationTokenSource.CreateLinkedTokenSource(appLifetime.ApplicationStopping);
 var worldTransferRequests = Channel.CreateUnbounded<WorldTransferRequest>(new UnboundedChannelOptions {
     SingleReader = true,
     SingleWriter = false,
@@ -190,15 +199,25 @@ var worldTransferTask = RunWorldTransferLoopAsync(
     worldRegistry,
     sessionsByServerId,
     worldTransferRequests.Reader,
-    characterServices.Service,
+    characterSaveCoordinator,
+    autoSave,
     worldTransferCts.Token);
+var autoSaveTask = RunAutoSaveLoopAsync(
+    worldRegistry,
+    sessionsByServerId,
+    autoSave,
+    TimeSpan.FromMilliseconds(Math.Max(50, settings.ResolveAutoSave().TickIntervalMs)),
+    autoSaveCts.Token);
 app.Lifetime.ApplicationStopping.Register(() => {
+    // Stop scheduling new auto-saves first; an in-flight save finishes under the per-character gate, which the
+    // shutdown flush below also takes, so the two are serialized instead of racing the same row.
+    autoSaveCts.Cancel();
     // Persist before disposing the registry: workers stop processing mailboxes on dispose, so WebSocket
-    // teardown can no longer route SavePlayerStateRequestMessage and would skip saves on CTRL+C.
+    // teardown can no longer route SavePlayerStateRequestMessage and would skip saves on CTRL+C / SIGTERM.
     try {
         // Run persistence on the thread pool so we await async work without sync-over-async on the host
         // stopping callback (avoids SynchronizationContext deadlocks).
-        Task.Run(() => PersistAllPlayerStatesOnShutdownAsync(worldRegistry, sessionsByServerId, characterServices.Service))
+        Task.Run(() => PersistAllPlayerStatesOnShutdownAsync(worldRegistry, sessionsByServerId, characterSaveCoordinator, autoSave))
             .GetAwaiter()
             .GetResult();
     } catch (Exception ex) {
@@ -215,6 +234,7 @@ AuthHttpEndpoints.UseAuthCors(app);
 AuthHttpEndpoints.MapAuthEndpoints(app, loginTickets, clientIpResolver);
 
 // Per-connection state machine: authenticate → route binary ClientMessage to GameWorld; teardown notifies world and drains send queue.
+#pragma warning disable ASP0016 // async handler returns Task; analyzer misreads the delegate return type
 app.Map("/ws", async context => {
     if (!context.WebSockets.IsWebSocketRequest) {
         context.Response.StatusCode = StatusCodes.Status400BadRequest;
@@ -387,6 +407,10 @@ app.Map("/ws", async context => {
                     session.RequestDisconnect = RequestDisconnect;
                     session.RequestWorldChange = RequestWorldChange;
                 }
+                // The dirty callback is bound to the verified character id once; the world invokes it from its worker
+                // thread when experience, loot or HP/MP change so the auto-save loop saves after a short debounce.
+                var dirtyCharacterId = authOutcome.CharacterId;
+                Action<Guid> stateDirtyNotification = _ => autoSave.MarkDirty(dirtyCharacterId);
                 GameWorldMessage gameWorldMessage = isReconnect
                     ? new PlayerReconnectedMessage(session.SessionId, EnqueueOutgoingMessage, RequestDisconnect, RequestWorldChange, session.CharacterName, session.IsGm)
                     : new PlayerConnectedMessage(
@@ -397,7 +421,8 @@ app.Map("/ws", async context => {
                         loadedPlayerState,
                         session.CharacterName,
                         CreateInterruptLogoutDueToCombat(session),
-                        session.IsGm);
+                        session.IsGm,
+                        stateDirtyNotification);
                 GlobalWorldMessage globalWorldMessage = isReconnect
                     ? new GlobalPlayerReconnectedMessage(session.SessionId, EnqueueOutgoingMessage, session.CharacterName)
                     : new GlobalPlayerConnectedMessage(session.SessionId, EnqueueOutgoingMessage, session.CharacterName);
@@ -446,15 +471,20 @@ app.Map("/ws", async context => {
 
                 // The save itself is not cancelled by a dropped connection: a write that has started completes and is
                 // persisted; only the ACK is lost with the socket.
-                async Task<PlayerPersistenceState?> CaptureForSaveAsync(CancellationToken token) =>
-                    await CapturePlayerPersistenceStateAsync(worldRegistry, saveWorldId, saveSessionId, token);
+                Func<CancellationToken, Task<PlayerPersistenceState?>> captureForSaveAsync = token =>
+                    CapturePlayerPersistenceStateAsync(worldRegistry, saveWorldId, saveSessionId, token);
+                // A manual save covers every dirty event recorded before it started; events arriving during the save
+                // bump the generation and keep the character dirty for a follow-up auto-save.
+                var saveGeneration = autoSave.CurrentGeneration(saveCharacterId);
                 var saveAck = await characterSaveCoordinator.HandleAsync(
                     saveAccountId,
                     saveCharacterId,
                     clientMessage.SaveCharacterRequest,
-                    CaptureForSaveAsync,
+                    captureForSaveAsync,
                     CancellationToken.None);
-                if (!saveAck.Success) {
+                if (saveAck.Success) {
+                    autoSave.NoteExternalSave(saveCharacterId, saveGeneration);
+                } else {
                     Console.WriteLine(
                         $"[Server] Save request '{saveAck.RequestId}' for character '{saveCharacterId}' refused: {saveAck.Result}.");
                 }
@@ -520,20 +550,14 @@ app.Map("/ws", async context => {
                     await worldRegistry.RouteGlobalMessageAsync(
                         new GlobalPlayerDisconnectedMessage(authenticatedSession.SessionId, sessionRemainsActive),
                         CancellationToken.None);
-                    var persistedState = await CapturePlayerPersistenceStateAsync(
-                        worldRegistry,
-                        currentGameWorldId,
+                    await PersistSessionStateAsync(
+                        characterSaveCoordinator,
+                        autoSave,
+                        authenticatedAccountId,
+                        authenticatedCharacterId,
                         authenticatedSession.SessionId,
-                        CancellationToken.None);
-                    if (persistedState is not null) {
-                        await SavePlayerStateAsync(
-                            characterServices.Service,
-                            authenticatedAccountId,
-                            authenticatedCharacterId,
-                            authenticatedSession.SessionId,
-                            persistedState,
-                            CancellationToken.None);
-                    }
+                        token => CapturePlayerPersistenceStateAsync(worldRegistry, currentGameWorldId, authenticatedSession.SessionId, token),
+                        "disconnect");
                 } catch (Exception exception) when (exception is ObjectDisposedException or KeyNotFoundException) {
                 } catch (Exception ex) {
                     Console.Error.WriteLine($"[Server] Failed to persist player '{authenticatedSession.NetworkId}' on disconnect: {ex}");
@@ -573,6 +597,7 @@ app.Map("/ws", async context => {
         ArrayPool<byte>.Shared.Return(receiveBuffer);
     }
 });
+#pragma warning restore ASP0016
 
 await app.RunAsync($"http://{bindHost}:{settings.Port}");
 disconnectedPlayerCleanupCts.Cancel();
@@ -583,6 +608,10 @@ try {
 }
 try {
     await worldTransferTask;
+} catch (OperationCanceledException) {
+}
+try {
+    await autoSaveTask;
 } catch (OperationCanceledException) {
 }
 gcMonitor?.Dispose();
@@ -651,44 +680,39 @@ static string GetCurrentGameWorldId(PlayerSession session) {
 }
 
 /// <summary>
-/// Persists one character snapshot through the SQLite character store, only for the account that owns it.
+/// Persists one session's server-authoritative state through the shared <see cref="CharacterSaveCoordinator"/> gate
+/// (disconnect flush, world transfer, shutdown flush). The account and character ids are the ones the authenticated
+/// session carried — never anything from a client packet. A save that fails is logged with its reason and the
+/// auto-save tracker is not told it succeeded, so the character stays dirty for a retry.
 /// </summary>
-/// <remarks>
-/// The character id and account id are the ones the authenticated session carried — never anything from a client
-/// packet. The JSON save directory is no longer written here: the store is the single source of truth and the legacy
-/// JSON files stay untouched for recovery and comparison (see <see cref="CharacterStoreAudit"/>).
-/// </remarks>
-/// <returns><see langword="true"/> when the store confirmed the write; failures are logged with their reason.</returns>
-static async Task<bool> SavePlayerStateAsync(
-    CharacterService characterService,
+static async Task<bool> PersistSessionStateAsync(
+    CharacterSaveCoordinator coordinator,
+    CharacterAutoSaveService autoSave,
     long accountId,
     string characterId,
     Guid sessionId,
-    PlayerPersistenceState state,
-    CancellationToken cancellationToken) {
-    ArgumentNullException.ThrowIfNull(characterService);
-    ArgumentNullException.ThrowIfNull(state);
+    Func<CancellationToken, Task<PlayerPersistenceState?>> captureState,
+    string reason) {
     if (accountId <= 0 || string.IsNullOrEmpty(characterId)) {
-        Console.Error.WriteLine($"[Server] Refused to save session '{sessionId}': no authenticated account/character on the session.");
+        Console.Error.WriteLine($"[Server] Refused to save session '{sessionId}' ({reason}): no authenticated account/character on the session.");
         return false;
     }
 
+    var generation = autoSave.CurrentGeneration(characterId);
     try {
-        var result = await characterService.SaveAsync(accountId, characterId, state, cancellationToken);
-        if (result.Succeeded) {
+        var outcome = await coordinator.SaveAuthoritativeAsync(accountId, characterId, captureState, CancellationToken.None);
+        if (outcome.Succeeded) {
+            autoSave.NoteExternalSave(characterId, generation);
             return true;
         }
 
         Console.Error.WriteLine(
-            $"[Server] Failed to save character '{characterId}' for account {accountId} (session '{sessionId}'): " +
-            $"{result.Error} — {result.Message}");
-        return false;
-    } catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
-        Console.Error.WriteLine($"[Server] Save of character '{characterId}' (session '{sessionId}') was cancelled.");
+            $"[Server] Failed to save character '{characterId}' for account {accountId} (session '{sessionId}', {reason}): " +
+            $"{outcome.Result} — {outcome.Message}");
         return false;
     } catch (Exception ex) {
         Console.Error.WriteLine(
-            $"[Server] Failed to save character '{characterId}' for account {accountId} (session '{sessionId}'): {ex}");
+            $"[Server] Failed to save character '{characterId}' for account {accountId} (session '{sessionId}', {reason}): {ex}");
         return false;
     }
 }
@@ -749,12 +773,17 @@ static async Task<PlayerPersistenceState?> CapturePlayerPersistenceStateAsync(
 
 /// <summary>
 /// Snapshots every known session while <see cref="WorldRegistry"/> is still processing mailboxes,
-/// so orderly server shutdown (e.g. CTRL+C) does not drop in-memory progress when websockets tear down after dispose.
+/// so orderly server shutdown (e.g. CTRL+C or SIGTERM) does not drop in-memory progress when websockets tear down after
+/// dispose (Phase 2-4 graceful shutdown flush). Each save goes through the shared per-character gate, so it cannot race
+/// an auto-save that was already in flight.
 /// </summary>
 static async Task PersistAllPlayerStatesOnShutdownAsync(
     WorldRegistry worldRegistry,
     ConcurrentDictionary<Guid, PlayerSession> sessionsByServerId,
-    CharacterService characterService) {
+    CharacterSaveCoordinator coordinator,
+    CharacterAutoSaveService autoSave) {
+    var saved = 0;
+    var failed = 0;
     foreach (var session in sessionsByServerId.Values.ToArray()) {
         string worldId;
         Guid sessionId;
@@ -772,18 +801,82 @@ static async Task PersistAllPlayerStatesOnShutdownAsync(
         }
 
         try {
-            var persistedState = await CapturePlayerPersistenceStateAsync(
-                worldRegistry,
-                worldId,
+            var capturedSessionId = sessionId;
+            var ok = await PersistSessionStateAsync(
+                coordinator,
+                autoSave,
+                accountId,
+                characterId,
                 sessionId,
-                CancellationToken.None).ConfigureAwait(false);
-            if (persistedState is not null) {
-                await SavePlayerStateAsync(characterService, accountId, characterId, sessionId, persistedState, CancellationToken.None)
-                    .ConfigureAwait(false);
+                token => CapturePlayerPersistenceStateAsync(worldRegistry, worldId, capturedSessionId, token),
+                "shutdown").ConfigureAwait(false);
+            if (ok) {
+                saved++;
+            } else {
+                failed++;
             }
         } catch (Exception exception) when (exception is ObjectDisposedException or KeyNotFoundException) {
         } catch (Exception ex) {
+            failed++;
             Console.Error.WriteLine($"[Server] Failed to persist character '{characterId}' on shutdown: {ex}");
+        }
+    }
+
+    Console.WriteLine($"[Server] Shutdown flush: {saved} character(s) saved, {failed} failed.");
+}
+
+/// <summary>
+/// Phase 2-4 auto-save loop: every <paramref name="tickInterval"/> asks the tracker whether each live authenticated
+/// session is due (event debounce, periodic interval or retry backoff) and saves the world-authoritative snapshot through
+/// the shared per-character gate. A failed save is logged, left dirty and retried with backoff by the tracker.
+/// </summary>
+static async Task RunAutoSaveLoopAsync(
+    WorldRegistry worldRegistry,
+    ConcurrentDictionary<Guid, PlayerSession> sessionsByServerId,
+    CharacterAutoSaveService autoSave,
+    TimeSpan tickInterval,
+    CancellationToken cancellationToken) {
+    using var timer = new PeriodicTimer(tickInterval);
+    var candidates = new List<AutoSaveCandidate>();
+    while (await timer.WaitForNextTickAsync(cancellationToken)) {
+        try {
+            candidates.Clear();
+            foreach (var session in sessionsByServerId.Values.ToArray()) {
+                long accountId;
+                string characterId;
+                string worldId;
+                Guid sessionId;
+                lock (session.SyncRoot) {
+                    accountId = session.AccountId;
+                    characterId = session.CharacterId;
+                    worldId = session.CurrentGameWorldId;
+                    sessionId = session.SessionId;
+                    if (accountId <= 0 || string.IsNullOrEmpty(characterId) || session.WebSocket is null) {
+                        continue;
+                    }
+                }
+
+                // Cheap pre-filter: only capture state for sessions the tracker already says are due.
+                if (autoSave.Decide(characterId).Reason == AutoSaveReason.None) {
+                    continue;
+                }
+
+                var capturedWorldId = worldId;
+                var capturedSessionId = sessionId;
+                candidates.Add(new AutoSaveCandidate(
+                    accountId,
+                    characterId,
+                    token => CapturePlayerPersistenceStateAsync(worldRegistry, capturedWorldId, capturedSessionId, token),
+                    $"session {capturedSessionId} world '{capturedWorldId}'"));
+            }
+
+            if (candidates.Count > 0) {
+                await autoSave.ProcessDueAsync(candidates, cancellationToken);
+            }
+        } catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
+            throw;
+        } catch (Exception ex) {
+            Console.Error.WriteLine($"[Server] Error in auto-save loop: {ex}");
         }
     }
 }
@@ -852,7 +945,8 @@ static async Task RunWorldTransferLoopAsync(
     WorldRegistry worldRegistry,
     ConcurrentDictionary<Guid, PlayerSession> sessionsByServerId,
     ChannelReader<WorldTransferRequest> worldTransferRequests,
-    CharacterService characterService,
+    CharacterSaveCoordinator characterSaveCoordinator,
+    CharacterAutoSaveService autoSave,
     CancellationToken cancellationToken) {
     await foreach (var request in worldTransferRequests.ReadAllAsync(cancellationToken)) {
         PlayerSession? session = null;
@@ -916,6 +1010,7 @@ static async Task RunWorldTransferLoopAsync(
                     session.CurrentGameWorldId = request.TargetWorldId;
                 }
 
+                var dirtyCharacterId = characterId;
                 await worldRegistry.RouteGameWorldMessageAsync(
                     request.TargetWorldId,
                     new TransferPlayerInMessage(
@@ -926,15 +1021,22 @@ static async Task RunWorldTransferLoopAsync(
                         requestDisconnect!,
                         requestWorldChange!,
                         CreateInterruptLogoutDueToCombat(session),
-                        sessionIsGm),
+                        sessionIsGm,
+                        _ => autoSave.MarkDirty(dirtyCharacterId)),
                     cancellationToken);
-                var persistedState = await CapturePlayerPersistenceStateAsync(
-                    worldRegistry,
-                    request.TargetWorldId,
-                    request.SessionId,
-                    cancellationToken);
-                if (persistedState is not null) {
-                    await SavePlayerStateAsync(characterService, accountId, characterId, request.SessionId, persistedState, cancellationToken);
+                if (accountId > 0 && !string.IsNullOrEmpty(characterId)) {
+                    var persistedCharacterId = characterId;
+                    var persistedAccountId = accountId;
+                    var persistedSessionId = request.SessionId;
+                    var persistedWorldId = request.TargetWorldId;
+                    await PersistSessionStateAsync(
+                        characterSaveCoordinator,
+                        autoSave,
+                        persistedAccountId,
+                        persistedCharacterId,
+                        persistedSessionId,
+                        token => CapturePlayerPersistenceStateAsync(worldRegistry, persistedWorldId, persistedSessionId, token),
+                        "world-transfer");
                 }
             } catch (Exception ex) when (ex is not OperationCanceledException) {
                 Console.Error.WriteLine($"[Server] Failed to transfer player '{request.SessionId}' to world '{request.TargetWorldId}': {ex}");
