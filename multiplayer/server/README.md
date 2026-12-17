@@ -14,7 +14,7 @@ The matching browser client lives in [`multiplayer/mp-client`](../mp-client). Se
 | [ASP.NET Core WebSockets](https://learn.microsoft.com/aspnet/core/fundamentals/websockets) | Transport |
 | [Google.Protobuf](https://protobuf.dev/) | Wire format (shared `.proto` schemas in [`multiplayer/proto`](../proto)) |
 
-Communication between client and server runs over a single **WebSocket** connection per player. Every message is a length-delimited **protobuf** `ClientMessage` / `ServerMessage` payload — no JSON, no REST. See [`CLIENT_SERVER_SYNC.md`](../docs/CLIENT_SERVER_SYNC.md) for the full message catalogue and the prediction / authority split.
+Communication between client and server runs over a single **WebSocket** connection per player. Every game message is a length-delimited **protobuf** `ClientMessage` / `ServerMessage` payload. The only HTTP routes are three small JSON endpoints for the account handshake (`POST /auth/register`, `POST /auth/login`, `POST /auth/characters`) described under Phase 1-3 below. See [`CLIENT_SERVER_SYNC.md`](../docs/CLIENT_SERVER_SYNC.md) for the message catalogue and the prediction / authority split.
 
 ---
 
@@ -31,7 +31,7 @@ cd multiplayer/server
 dotnet run
 ```
 
-The server binds `bindHost`:`port` from [`Config/Settings.json`](./Config/Settings.json) — both default to a local-only setup (`127.0.0.1:1337`), so a dev server is **not** reachable from the internet. Point the multiplayer client (it defaults to `localhost`) at it and connect. To expose it deliberately (a container, a private LAN test), set `bindHost` to `0.0.0.0`; the server logs a warning when the listener is not loopback-only, because the bundled authentication trusts a client-supplied id.
+The server binds `bindHost`:`port` from [`Config/Settings.json`](./Config/Settings.json) — both default to a local-only setup (`127.0.0.1:1337`), so a dev server is **not** reachable from the internet. Point the multiplayer client (it defaults to `localhost`) at it, sign in with an account username/password, and connect. To expose it deliberately (a container, a private LAN test), set `bindHost` to `0.0.0.0`; the server logs a warning when the listener is not loopback-only, because the login endpoint sends credentials and tickets over plain HTTP — put TLS in front of any real deployment.
 
 ---
 
@@ -75,8 +75,8 @@ See [`CLIENT_SERVER_SYNC.md`](../docs/CLIENT_SERVER_SYNC.md) for the full guard 
 
 The multiplayer client ships developer dialogs that rewrite the local player's combat numbers, teleport anywhere, create items, summon monsters/NPCs, wipe the map, occupy cells, and change the weather. A modified client can send any packet, so the **server** decides who may use them:
 
-- `Config/Settings.json` → `admin.gmNetworkIds` lists the client identities (the `id` field of `AuthenticateRequest`, persisted in the browser client's `localStorage` under `gameState.networkId`) that hold GM authority. **The list is empty by default, meaning nobody is a GM**; add your own id to use the developer dialogs.
-- At authenticate the flag is resolved once in [`Admin/GmAccess.cs`](./Admin/GmAccess.cs) onto `PlayerSession.IsGm`, carried into the world as `GameWorldPlayer.IsGm`, and never settable from a packet. Reconnects re-resolve it; a world transfer carries it (`TransferPlayerInMessage.IsGm`).
+- **GM authority comes from the server's account record** (Phase 1-3): an account whose `accounts.role` is `'gm'` is a GM. `Config/Settings.json` → `admin.gmNetworkIds` is still honoured as server-side policy, but it is now matched against the stored **account username** — nothing the client sends can name an allowlist entry. **Both are empty/player by default, so nobody is a GM.**
+- At the WebSocket handshake the flag is resolved once in [`Admin/GmAccess.cs`](./Admin/GmAccess.cs) from the account the ticket proved, put on `PlayerSession.IsGm`, carried into the world as `GameWorldPlayer.IsGm`, and never settable from a packet. Reconnects re-resolve it; a world transfer carries it (`TransferPlayerInMessage.IsGm`).
 - `GameWorld.HandleClientPacket` checks `GmAccess.RequiresAdmin` **before** dispatching, so the handler never runs for a non-GM player: the packet is logged (`Rejected admin packet … from non-GM player …`) and dropped, with one `SendMessage` notice per connection.
 
 Admin-only payloads: `ChangePlayerAttackDamage`, `ChangePlayerAttackRange`, `ChangePlayerAttackSpeed`, `ChangePlayerAttackStunDuration`, `ChangePlayerCastSpeed`, `ChangePlayerMovementSpeed`, `PlayerTeleportRequested`, `CreateItemRequest`, `SummonMonsterRequested`, `KillAllMonstersRequested`, `SummonNpcRequest`, `KillAllNpcsRequest`, `MakeServerCellOccupiedRequest`, `WeatherChangeRequest`.
@@ -85,7 +85,7 @@ Everything else stays available to normal players: movement, run/walk and attack
 
 ### Accounts (Phase 1-1)
 
-The server now owns an **account store**. The WebSocket handshake still trusts the id the client sends — Phase 1-3 moves it onto these accounts — so nothing a player does today changes; what exists now is the identity layer the later phases build on.
+The server owns an **account store** and, since Phase 1-3, the WebSocket handshake authenticates against it with a one-time ticket. See Phase 1-3 below for the handshake.
 
 - **Where** — `Config/Settings.json` → `auth.databasePath`, default `Data/arcania.dev.db`. Like `Chars.dev`, that path is in `.gitignore`, so development accounts (and any real ones) never become part of a commit. The schema is applied on every boot, idempotently and in one transaction.
 - **Schema** — `accounts` (`account_id`, `username`, `username_normalized` **unique**, `password_hash`, `role` `'player'`/`'gm'` with a `CHECK` and a `'player'` default, `created_at_utc`, `updated_at_utc`, `last_login_at_utc`) plus `schema_meta`, which stores `schema_version` (currently `2`; version 1 was the account table alone, version 2 adds the character table described below). Columns are the portable subset a PostgreSQL move keeps; timestamps are ISO-8601 UTC strings.
@@ -96,15 +96,29 @@ The server now owns an **account store**. The WebSocket handshake still trusts t
 
 ### Characters (Phase 1-2)
 
-Characters now live in the same database as accounts, and a character belongs to an account — but **login still runs on the client-supplied id until Phase 1-3**, so the game itself behaves exactly as before. What this phase adds is the structure the ownership switch will stand on.
+Characters live in the same database as accounts and belong to an account. Since Phase 1-3 this store is the single source of truth for loading and saving characters.
 
 - **Schema (version 2)** — `characters`: `character_id` (opaque server-generated GUID in text, primary key), `account_id` (NULL only while a migrated legacy character is unclaimed; foreign key to `accounts`), `legacy_network_id` (**unique**, the save file it came from), `character_name`, `character_name_normalized`, `state_json`, `is_legacy_unclaimed`, `created_at_utc`, `updated_at_utc`, `last_played_at_utc`. A `CHECK` keeps `account_id` NULL exactly when `is_legacy_unclaimed = 1`. An existing Phase 1-1 database upgrades in place: the migration runs as one transaction, records `schema_version = 2`, and leaves every account row untouched.
 - **Ownership is in the query.** `Persistence/ICharacterRepository` (`FindOwnedAsync`, `ListByAccountAsync`, `SaveOwnedAsync`, `CreateAsync`, `FindUnclaimedAsync`, `FindByLegacyNetworkIdAsync`, `RegisterLegacyAsync`) puts `account_id = @accountId` in every account-scoped statement, so another account's character id — or an unclaimed one — answers exactly like an id that was never issued. `Characters/CharacterService` checks ownership again before saving, and the `UPDATE` carries `account_id` a second time. A client id or a character name is never used as proof of ownership.
 - **A save cannot rename a character.** Whatever `CharacterName` a caller puts in the state is replaced with the stored name, the same rule the JSON path already applies on login.
 - **Names** are canonicalized like usernames (`PlayerIdentity.TryNormalizeCharacterName`, then a KC + lower-case key) and a name is unique among owned characters; two *unclaimed* legacy files may share one, because a migration must not drop data to satisfy a constraint that did not exist when they were written.
-- **Legacy saves are preserved, not adopted.** `Characters/LegacyCharacterMigrator` runs at boot, copies the whole `charactersDirectory` to `Chars.dev.backup.<UTC timestamp>` and verifies every copy by SHA-256 **before** writing anything, then registers each `*.json` as an unclaimed row (`account_id` NULL). It never guesses an owner. Running it again skips what is already registered, so a character saved since the last run is never rolled back to an older snapshot, and no second backup is taken. `Migrate_Skips…` style failures are logged, not fatal: the JSON path is still the source of truth in this phase.
+- **Legacy saves are preserved, not adopted.** `Characters/LegacyCharacterMigrator` runs at boot, copies the whole `charactersDirectory` to `Chars.dev.backup.<UTC timestamp>` and verifies every copy by SHA-256 **before** writing anything, then registers each `*.json` as an unclaimed row (`account_id` NULL). It never guesses an owner. Running it again skips what is already registered, so a character saved since the last run is never rolled back to an older snapshot, and no second backup is taken. Failures are logged, not fatal.
 - **Recovery** — `LegacyCharacterMigrator.RestoreBackup(backupDirectory, charactersDirectory)` copies the backup over the live files and verifies each copy by SHA-256; it changes no database row, so a restored file keeps pointing at the same unclaimed character.
-- **Not in this phase** — WebSocket tickets, a login/ticket endpoint, moving the handshake off `AuthenticateRequest.Id`, and claiming an unclaimed character for an account. Those are Phase 1-3, and the server still authenticates, loads, and saves exactly as it did before this phase.
+- **Legacy files are no longer read or written by the game** since Phase 1-3: they stay on disk (with the migrator's backup) for recovery and reference only.
+
+### Accounts, tickets, and the WebSocket handshake (Phase 1-3)
+
+The handshake no longer trusts anything the client says about who it is. `AuthenticateRequest.id` and `AuthenticateRequest.character_name` were removed from the protocol (`reserved 1, 2`) and replaced by a one-time ticket and an owned character id.
+
+1. **HTTP login** — `POST /auth/login` with `{ "username", "password" }`. Credentials are checked by `Auth/IAuthService`. Only on success does `Auth/LoginTicketService` ask `Auth/AuthTicketStore` for a ticket and return `{ ticket, expiresAtUtc, accountId, username, role, characters: [{ characterId, name }] }`. A failed login returns `401` with the same generic message and issues no ticket. `POST /auth/register` creates a `player` account. `POST /auth/characters` re-verifies the same credentials and creates a character for that account (a ticket is single-use for the handshake and is never reused as a session token).
+2. **Ticket** — 256 bits from `RandomNumberGenerator.GetBytes(32)`, unpadded base64url (43 chars), bound to `AccountId`, lifetime `auth.ticketLifetimeSeconds` (default 60 s, 5–300). The store is a process-local `ConcurrentDictionary` keyed by the SHA-256 digest of the ticket, so the plaintext is never stored or logged, and an **in-memory store means a server restart invalidates every earlier ticket**. `Redeem` checks expiry and consumes the entry with an atomic `TryRemove(KeyValuePair)` so concurrent attempts on one ticket have exactly one winner; a reused, unknown, malformed, or expired ticket is refused.
+3. **WebSocket handshake** — the client sends `AuthenticateRequest { ticket, character_id }`. `Auth/ConnectionAuthenticator` redeems the ticket (getting the account id), re-reads the account row, loads the character through `CharacterService.LoadAsync(accountId, characterId)` — whose query carries `account_id = @accountId`, so another account's character, an unclaimed legacy character, or a made-up id all fail with `No such character for this account.` — and pins the character name to the stored row (a name inside `state_json` cannot rename it). The ticket is spent even when the character check fails. An unauthenticated socket can send nothing but `AuthenticateRequest`; anything else disconnects it, and a second `AuthenticateRequest` on an authenticated socket disconnects it too.
+4. **Session binding** — the session key is the server-verified `character_id` (never a client id). `PlayerSession` carries `AccountId`, `CharacterId`, `IsGm`, and `CharacterName` (from the row). On socket close the account/character binding is cleared from the grace-window session, so coming back requires a fresh ticket; a reattach must present the same account and character and comes only from the authenticating address.
+5. **Character ownership and saves** — reads and saves go through `CharacterService` with the session's `AccountId` + `CharacterId`. `SavePlayerStateAsync` returns/logs the `CharacterSaveResult`; a refusal or exception is logged, never reported as success. The current protocol has no client-initiated save message: saves happen server-side on socket close, world transfer, and orderly shutdown. Legacy JSON files are never deleted or overwritten.
+6. **JSON vs SQLite audit** — `Characters/CharacterStoreAudit` runs read-only at startup and compares every JSON file in `charactersDirectory` with its row (registered, identical, drifted, unregistered, skipped, legacy rows without a file). It never resolves a conflict by overwriting; drift is reported for an operator.
+7. **Not in this phase — claiming a legacy (unclaimed) character.** An unclaimed row (`account_id` NULL) is refused for every account. Attaching one to an owner needs a separate proof-of-ownership design (there is no per-character secret or verified contact in the current system); no guessing is done at login or startup.
+
+HTTP response details: `201` register/character created, `400` invalid username/password/character name, `409` username or character name taken, `401` invalid credentials. CORS is open (`Access-Control-Allow-Origin: *`) because the browser client is served from another origin and the API uses no cookies.
 
 ## Tests
 
@@ -129,6 +143,11 @@ dotnet test multiplayer/server.tests
 | `Characters/CharacterServiceTests` | create/find/list/save use cases, every persisted field round-trips, a save cannot rename, refusals leave the stored row untouched, ownership survives a restart |
 | `Characters/LegacyCharacterMigratorTests` | every field of a real save file survives, verified backup before writing, idempotent re-run does not overwrite, non-character and non-JSON files skipped, case-variant file names collapse to one row, restore from backup |
 | `Characters/CharacterBootstrapTests` | startup creates schema v2, migration runs on the save directory, second start registers nothing new, same database file as the account store |
+| `Auth/AuthTicketStoreTests` | 256-bit ticket format/entropy, account binding, single use, expiry boundary, missing/unknown/malformed rejected, 64-way concurrent redemption has one winner, restart forgets tickets, capacity eviction, digest-only storage |
+| `Auth/LoginTicketServiceTests` | login issues a ticket only on valid credentials, lists only owned characters, wrong password/unknown user issue nothing, character creation requires credentials, register is always Player |
+| `Auth/ConnectionAuthenticatorTests` | ticket + owned character succeeds, replay/expired/malformed refused generically, another account's character refused (and the ticket spent), unclaimed/unknown character refused, stored row name wins, missing account refused, GM from role or username allowlist only, forged ids cannot escalate, no ticket in outcomes |
+| `SessionOwnershipBindingTests` | session stores account/character binding, clear on close, reattach requires same account/character, one live session per character |
+| `Characters/CharacterStoreAuditTests` | JSON-vs-SQLite audit reports identical/drifted/unregistered/skipped/missing-file rows and never writes either side |
 
 `Infrastructure/TestWorld` builds a real `GameWorld` from the repository configuration with captured outbound callbacks, so new tests (experience, level-up, stat allocation) only need `JoinPlayer` / `Send` / `Advance`.
 
@@ -137,9 +156,9 @@ dotnet test multiplayer/server.tests
 Network blips are expected in a real MMO, not treated as the player logging out. When a session drops, the `PlayerSession` stays alive and the avatar **remains active in the game world** for `timings.disconnectTime` seconds (configurable). During this grace window:
 
 - The player's entity keeps its grid occupancy and visibility membership so other players still see them.
-- A fresh WebSocket connection that authenticates as the same session **reattaches** to the existing in-world character — no respawn, no re-entry, no state loss.
-- The server still **snapshots persisted character data to disk** when the socket closes (and on world transfer / orderly shutdown); see [`AUTHORIZATION_AND_STORAGE.md`](../docs/AUTHORIZATION_AND_STORAGE.md). The grace window affects **whether the avatar stays in the world** for others, not whether JSON under the configured `charactersDirectory` is updated.
-- A reattach is only accepted **from the address the session authenticated from**, and it must present the **same character name**; a different address or a different name is refused and leaves the grace window untouched for the real client. This is a temporary guard for the id-only handshake — see the limits in `Security/ReconnectAddressPolicy.cs`.
+- A fresh WebSocket connection that authenticates as the same session **reattaches** to the existing in-world character — no respawn, no re-entry, no state loss. Reattaching requires a fresh login ticket for the same account and character.
+- The server still **snapshots persisted character data** when the socket closes (and on world transfer / orderly shutdown), now into the SQLite character store (`characters.state_json`) for the owning account. The grace window affects **whether the avatar stays in the world** for others, not whether the row is updated.
+- A reattach is only accepted **from the address the session authenticated from**, and it must present the **same account and character**; a different address or a different character is refused and leaves the grace window untouched for the real client.
 
 Only when the grace window elapses is the character fully removed from the world.
 
@@ -157,9 +176,7 @@ Course correction is **best-effort**, not a guarantee. When ping is unusually hi
 
 ## Authentication and persistence
 
-The bundled authentication and player-data storage is **intentionally bare-minimum** and is **not suitable for real-world deployment**. See **[`AUTHORIZATION_AND_STORAGE.md`](../docs/AUTHORIZATION_AND_STORAGE.md)** for how the WebSocket handshake, client `networkId`, and `charsDirectory/*.json` saves work today, and why you should swap in a robust identity and persistence layer for production.
-
-In short, the stock server trusts a client-supplied id string and writes one JSON file per player under `charactersDirectory` (default `Chars.dev`, so development characters stay apart from real player data) — enough for demos and local dev, not enough for real users. These concerns are left **at the discretion of the implementor** (accounts, tokens, OAuth, databases, backups, etc.).
+The account handshake (Phase 1-3) is real, server-side authentication: username/password → one-time 256-bit ticket → account/character-bound session, with characters stored in SQLite and ownership checked on every read and save. What remains **not ready for a production internet deployment** is the transport (plain HTTP for the login endpoint, plain `ws://`), the loopback-default bind host, and the absence of email verification / password recovery / legacy-character claim. See the Phase 1-3 section above for the exact guarantees and limits; put TLS in front of the server and keep `bindHost` on loopback until then.
 
 ---
 
