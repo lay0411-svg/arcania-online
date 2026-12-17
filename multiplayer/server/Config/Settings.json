@@ -73,6 +73,7 @@
   },
   "auth": {
     "databasePath": "Data/arcania.dev.db",
-    "passwordMinLength": 8
+    "passwordMinLength": 8,
+    "ticketLifetimeSeconds": 60
   }
 }

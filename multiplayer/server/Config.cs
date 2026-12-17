@@ -690,6 +690,13 @@ public static class Config {
                 $"auth.passwordMinLength ({auth.PasswordMinLength}) must be between " +
                 $"{Server.Auth.AccountRules.MinPasswordLength} and {Server.Auth.AccountRules.MaxPasswordLength}.");
         }
+
+        if (auth.TicketLifetimeSeconds < AuthConfig.MinTicketLifetimeSeconds ||
+            auth.TicketLifetimeSeconds > AuthConfig.MaxTicketLifetimeSeconds) {
+            throw new InvalidOperationException(
+                $"auth.ticketLifetimeSeconds ({auth.TicketLifetimeSeconds}) must be between " +
+                $"{AuthConfig.MinTicketLifetimeSeconds} and {AuthConfig.MaxTicketLifetimeSeconds}.");
+        }
     }
 
     /// <summary>Verifies <c>admin.gmNetworkIds</c> holds only non-empty, unique network ids.</summary>
@@ -863,13 +870,31 @@ public record AuthConfig(
     /// <summary>SQLite database file for accounts; relative paths resolve against the server working directory.</summary>
     string DatabasePath = AuthConfig.DefaultDatabasePath,
     /// <summary>Minimum password length enforced on registration; clamped to <see cref="Server.Auth.AccountRules.MinPasswordLength"/>..<see cref="Server.Auth.AccountRules.MaxPasswordLength"/>.</summary>
-    int PasswordMinLength = Server.Auth.AccountRules.MinPasswordLength) {
+    int PasswordMinLength = Server.Auth.AccountRules.MinPasswordLength,
+    /// <summary>
+    /// Lifetime in seconds of a one-time WebSocket login ticket issued by <c>POST /auth/login</c>. Must be between
+    /// <see cref="MinTicketLifetimeSeconds"/> and <see cref="MaxTicketLifetimeSeconds"/>; default 60 seconds.
+    /// </summary>
+    int TicketLifetimeSeconds = AuthConfig.DefaultTicketLifetimeSeconds) {
     /// <summary>Default account database, kept beside <c>Chars.dev</c> and ignored by git.</summary>
     public const string DefaultDatabasePath = "Data/arcania.dev.db";
+
+    /// <summary>Default one-time ticket lifetime in seconds (short: it only has to cover the connect that follows login).</summary>
+    public const int DefaultTicketLifetimeSeconds = 60;
+
+    /// <summary>Shortest accepted ticket lifetime, in seconds.</summary>
+    public const int MinTicketLifetimeSeconds = 5;
+
+    /// <summary>Longest accepted ticket lifetime, in seconds.</summary>
+    public const int MaxTicketLifetimeSeconds = 300;
 
     /// <summary>Database path to open, falling back to <see cref="DefaultDatabasePath"/> when the setting is blank.</summary>
     public string ResolveDatabasePath() =>
         string.IsNullOrWhiteSpace(DatabasePath) ? DefaultDatabasePath : DatabasePath.Trim();
+
+    /// <summary>Effective ticket lifetime in seconds (out-of-range values clamp to the allowed window).</summary>
+    public int ResolveTicketLifetimeSeconds() =>
+        Math.Clamp(TicketLifetimeSeconds, MinTicketLifetimeSeconds, MaxTicketLifetimeSeconds);
 }
 
 /// <summary>Thresholds for detecting impossibly fast movement and applying server-side paralysis.</summary>
@@ -1001,5 +1026,10 @@ public record SettingsConfig(
     /// <summary>Minimum password length to enforce, falling back to <see cref="Server.Auth.AccountRules.MinPasswordLength"/> when <c>auth</c> is absent.</summary>
     public int ResolveAuthPasswordMinLength() {
         return (Auth ?? new AuthConfig()).PasswordMinLength;
+    }
+
+    /// <summary>One-time WebSocket ticket lifetime in seconds, falling back to 60 when <c>auth</c> is absent.</summary>
+    public int ResolveAuthTicketLifetimeSeconds() {
+        return (Auth ?? new AuthConfig()).ResolveTicketLifetimeSeconds();
     }
 }
