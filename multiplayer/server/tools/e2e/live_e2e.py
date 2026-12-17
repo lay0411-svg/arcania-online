@@ -336,10 +336,6 @@ async def run() -> None:
     ticket = session["ticket"]
     consumed_ticket = ticket  # this one is spent by the handshake in step 4
 
-    # Put the fresh character inside the Aresden monster dwelling area (28..45 x 188..201) so step 9 has monsters in
-    # range. This only edits the throwaway E2E database of this run.
-    seed_position(character_id, 35, 195)
-
     # 4/5/6. WebSocket handshake, character select, enter world.
     client = await connect(ticket, character_id, origin="http://127.0.0.1:8080", pump=3.0)
     check("4 WebSocket handshake accepted (allowed Origin)", len(client.states) > 0 and client.closed_reason is None,
@@ -354,7 +350,9 @@ async def run() -> None:
     baseline = db_state(character_id)
     check("7a baseline save ACK", bool(base_ack and base_ack["success"]), str(base_ack))
 
-    x, y = client.pos()
+    # The mover never receives its own movement, so the authoritative cell from the last save is the step origin
+    # (exactly what a live client tracks locally when it sends the next step).
+    x, y = baseline["X"], baseline["Y"]
     await client.send(C_MOVE, move_body(x, y, x + 1, y, world_id))
     await client.pump(1.2)
     step_ack = await client.save(f"e2e-{run_tag}-move", expected_version=baseline["saveVersion"])
@@ -364,29 +362,48 @@ async def run() -> None:
           bool(step_ack and step_ack["success"]) and step_distance == 1,
           f"baseline=({baseline['X']},{baseline['Y']}) saved=({after_step['X']},{after_step['Y']}) chebyshev={step_distance} ack={step_ack}")
 
-    # 8. Jump: a diagonal step (the client's hop direction), accepted without the server resetting the position.
+    # 8. Jump/dash: two rapid one-cell steps in the same direction (the client's hop is a fast double step; the server
+    # rejects any single >1-cell destination as a teleport attempt). A blocked direction is retried on the next axis.
     resets_before = client.resets
-    jx, jy = client.pos()
-    await client.send(C_MOVE, move_body(jx, jy, jx + 1, jy + 1, world_id))
-    await client.pump(1.5)
-    jump_ack = await client.save(f"e2e-{run_tag}-jump", expected_version=after_step["saveVersion"])
-    after_jump = db_state(character_id)
-    jump_distance = max(abs(after_jump["X"] - after_step["X"]), abs(after_jump["Y"] - after_step["Y"]))
-    check("8 jump (diagonal step) accepted without position reset",
-          bool(jump_ack and jump_ack["success"]) and jump_distance <= 1 and client.resets == resets_before,
-          f"from=({after_step['X']},{after_step['Y']}) to=({after_jump['X']},{after_jump['Y']}) chebyshev={jump_distance} resets={client.resets - resets_before} ack={jump_ack}")
+    jump_ok = False
+    jump_detail = []
+    for name, (dx, dy) in (("east", (1, 0)), ("west", (-1, 0)), ("south", (0, 1)), ("north", (0, -1))):
+        origin = db_state(character_id)
+        x, y = origin["X"], origin["Y"]
+        resets_at_start = client.resets
+        await client.send(C_MOVE, move_body(x, y, x + dx, y + dy, world_id))
+        await client.pump(1.0)
+        await client.send(C_MOVE, move_body(x + dx, y + dy, x + 2 * dx, y + 2 * dy, world_id))
+        await client.pump(1.4)
+        jump_ack = await client.save(f"e2e-{run_tag}-jump-{name}", expected_version=origin["saveVersion"])
+        after_jump = db_state(character_id)
+        distance = abs(after_jump["X"] - origin["X"]) + abs(after_jump["Y"] - origin["Y"])
+        jump_detail.append(f"{name}:delta={distance},resets={client.resets - resets_at_start}")
+        if distance == 2 and client.resets == resets_at_start and jump_ack and jump_ack["success"]:
+            jump_ok = True
+            break
+        resets_before = client.resets
+    check("8 jump/dash: two rapid steps applied with server-authoritative position", jump_ok, " ".join(jump_detail))
 
-    # 9. Monster interaction: attack a monster that the dwell spawner put in range.
-    if not client.monster_ids:
-        await client.pump(3.0)
-    if client.monster_ids:
-        monster_id = client.monster_ids[0]
-        await client.send(C_ATTACK_MONSTER, f_int(1, monster_id) + f_int(2, 0) + f_int(3, 0))
-        await client.pump(2.5)
-        check("9 monster attack -> damage/animation", client.monster_attacks > 0 or client.monster_hits > 0,
-              f"attacks={client.monster_attacks} damage={client.monster_hits} monsters_seen={len(client.monster_ids)}")
+    # 9. Monster interaction: a second character of the same account is placed inside the Aresden monster dwelling area
+    # (28..45 x 188..201) and joined on its own socket, so monsters are in range from the first frame. This only edits
+    # the throwaway E2E database of this run.
+    hunt_name = f"E2EH{run_tag}"
+    status, hunt_created, _ = http_post("/auth/characters", {"username": username, "password": PASSWORD, "characterName": hunt_name})
+    hunt_id = hunt_created.get("characterId", "")
+    seed_position(hunt_id, 35, 195)
+    status, hunt_session, _ = http_post("/auth/login", {"username": username, "password": PASSWORD})
+    hunter = await connect(hunt_session["ticket"], hunt_id, origin="http://127.0.0.1:8080", pump=4.0)
+    if not hunter.monster_ids:
+        await hunter.pump(3.0)
+    if hunter.monster_ids:
+        await hunter.send(C_ATTACK_MONSTER, f_int(1, hunter.monster_ids[0]) + f_int(2, 0) + f_int(3, 0))
+        await hunter.pump(2.5)
+        check("9 monster attack -> damage/animation", hunter.monster_attacks > 0 or hunter.monster_hits > 0,
+              f"attacks={hunter.monster_attacks} damage={hunter.monster_hits} monsters_seen={len(hunter.monster_ids)}")
     else:
         check("9 monster attack -> damage/animation", False, "no monster entered range in this world")
+    await hunter.ws.close()
 
     # 10. Chat.
     chat_text = f"hello phase1-4 {run_tag}"
