@@ -271,8 +271,6 @@ export class GameWorld extends Scene {
     private inputManager: InputManager | undefined = undefined;
     /** Set of map objects that are currently colliding with the player */
     private collidingMapObjects: Set<GameAsset> = new Set();
-    private logoutCountdownSeconds: number | undefined = undefined;
-
     private readonly logoutCountdownChangedHandler = (payload: { secondsLeft?: number }): void => {
         runSafeSync('GameWorld:logoutCountdownChanged', () => {
             const secondsLeft = payload.secondsLeft;
@@ -1836,12 +1834,10 @@ export class GameWorld extends Scene {
     }
 
     private hideLogoutCountdownOverlay(): void {
-        this.logoutCountdownSeconds = undefined;
         EventBus.emit(NATIVE_OVERLAY_LOGOUT_COUNTDOWN_HIDDEN);
     }
 
     private showOrUpdateLogoutCountdownOverlay(secondsLeft: number): void {
-        this.logoutCountdownSeconds = secondsLeft;
         EventBus.emit(NATIVE_OVERLAY_LOGOUT_COUNTDOWN_UPDATED, {
             text: `Logging out in ${secondsLeft} seconds.`,
         });

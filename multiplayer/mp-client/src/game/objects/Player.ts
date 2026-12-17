@@ -4,7 +4,7 @@ import { Direction, getDistance, getDirectionOffset, getNextDirection, convertPi
 import type { HBMap } from '../assets/HBMap';
 import type { Monster } from './Monster';
 import { ShadowManager } from '../../utils/ShadowManager';
-import { DEFAULT_PLAYER_ATTACK_RANGE, HIGH_DEPTH, PLAYER_HEALTH_BAR_HEIGHT, PLAYER_HEALTH_BAR_WIDTH } from '../../Config';
+import { DEFAULT_PLAYER_ATTACK_RANGE, PLAYER_HEALTH_BAR_HEIGHT, PLAYER_HEALTH_BAR_WIDTH } from '../../Config';
 import { TILE_SIZE } from '../assets/HBMap';
 import { CriticalStrikeProjectile } from '../effects/CriticalStrikeProjectile';
 import { ArrowProjectile } from '../effects/ArrowProjectile';
