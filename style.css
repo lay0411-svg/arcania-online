@@ -14,6 +14,8 @@
     --rpg-shadow: rgba(26, 15, 10, 0.8);
     --rpg-highlight: rgba(212, 175, 55, 0.3);
     --custom-cursor: auto;
+    /* Korean-capable fallback appended everywhere Georgia is used */
+    --rpg-font-kr: 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', 'Nanum Gothic', system-ui, sans-serif;
 }
 
 body {
@@ -25,7 +27,7 @@ body {
     background-position: center;
     background-repeat: no-repeat;
     background-attachment: fixed;
-    font-family: 'Georgia', 'Times New Roman', serif;
+    font-family: 'Georgia', 'Times New Roman', var(--rpg-font-kr);
     position: relative;
     cursor: var(--custom-cursor);
 }
@@ -144,7 +146,7 @@ body::before {
     border-radius: 0;
     background: #8b5a2b;
     color: #f4e4c1;
-    font-family: Georgia, serif;
+    font-family: Georgia, var(--rpg-font-kr), serif;
     font-weight: 700;
     text-shadow: 1px 1px 2px #1a0f0a;
     cursor: pointer;
@@ -164,7 +166,7 @@ body::before {
 
 .native-overlay-login-title__main {
     margin: 0;
-    font-family: Georgia, serif;
+    font-family: Georgia, var(--rpg-font-kr), serif;
     font-weight: 700;
     color: #d4af37;
     text-shadow: 2px 2px 3px #1a0f0a;
@@ -174,7 +176,7 @@ body::before {
 
 .native-overlay-login-title__subtitle {
     margin: 0;
-    font-family: Georgia, serif;
+    font-family: Georgia, var(--rpg-font-kr), serif;
     font-weight: 400;
     color: #d4af37;
     text-shadow: 1px 1px 2px #1a0f0a;
@@ -245,7 +247,7 @@ body::before {
     border: 2px solid var(--rpg-leather);
     border-radius: 4px;
     transition: all 0.2s;
-    font-family: 'Georgia', serif;
+    font-family: 'Georgia', var(--rpg-font-kr), serif;
     font-weight: bold;
     text-shadow: 1px 1px 2px var(--rpg-shadow);
     box-shadow: 
@@ -530,7 +532,7 @@ body {
     inset: 0;
     z-index: 9500;
     pointer-events: none;
-    font-family: 'Georgia', serif;
+    font-family: 'Georgia', var(--rpg-font-kr), serif;
     -webkit-user-select: none;
     user-select: none;
 }
@@ -607,7 +609,7 @@ body {
     color: #f4e4c1;
     border: 2px solid #704214;
     border-radius: 10px;
-    font-family: 'Georgia', serif;
+    font-family: 'Georgia', var(--rpg-font-kr), serif;
     font-weight: 700;
     line-height: 1;
     box-shadow: 0 3px 8px rgba(0, 0, 0, 0.5);
@@ -634,9 +636,13 @@ body {
 }
 
 .touch-btn__label {
-    font-size: 9px;
-    letter-spacing: 0.5px;
+    font-size: 10px;
+    line-height: 1.05;
+    letter-spacing: 0;
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: clip;
+    max-width: 100%;
 }
 
 .touch-btn--attack {
@@ -654,7 +660,7 @@ body {
 }
 
 .touch-btn--attack .touch-btn__label {
-    font-size: 10px;
+    font-size: 12px;
 }
 
 .touch-dialog-close {
@@ -692,7 +698,7 @@ body {
     text-align: center;
     color: var(--rpg-parchment);
     background: rgba(26, 15, 10, 0.94);
-    font-family: 'Georgia', serif;
+    font-family: 'Georgia', var(--rpg-font-kr), serif;
     font-size: 17px;
 }
 
