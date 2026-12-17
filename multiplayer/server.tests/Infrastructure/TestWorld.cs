@@ -341,6 +341,7 @@ internal sealed class TestSession {
             ServerMessage.PayloadOneofCase.PlayerMovementStateChanged => message.PlayerMovementStateChanged as T,
             ServerMessage.PayloadOneofCase.SpellCastStarted => message.SpellCastStarted as T,
             ServerMessage.PayloadOneofCase.SpellCastCancelled => message.SpellCastCancelled as T,
+            ServerMessage.PayloadOneofCase.SpellCastFailed => message.SpellCastFailed as T,
             ServerMessage.PayloadOneofCase.PlayerProgress => message.PlayerProgress as T,
             ServerMessage.PayloadOneofCase.ExpGained => message.ExpGained as T,
             ServerMessage.PayloadOneofCase.LevelUp => message.LevelUp as T,

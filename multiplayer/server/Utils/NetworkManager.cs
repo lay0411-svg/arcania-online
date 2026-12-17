@@ -186,6 +186,9 @@ public static class NetworkManager {
             if (spell.AimAssist == true) {
                 entry.AimAssist = true;
             }
+            if (spell.MpCost.HasValue) {
+                entry.MpCost = spell.MpCost.Value;
+            }
             initialState.Spells.Add(entry);
         }
 
@@ -222,6 +225,12 @@ public static class NetworkManager {
             }
             if (item.Gender is int ig) {
                 dirEntry.EquipGender = (PlayerGender)ig;
+            }
+            if (item.RestoreHp is int restoreHp && restoreHp > 0) {
+                dirEntry.RestoreHp = restoreHp;
+            }
+            if (item.RestoreMp is int restoreMp && restoreMp > 0) {
+                dirEntry.RestoreMp = restoreMp;
             }
             initialState.ItemsDirectory.Add(dirEntry);
         }
@@ -1302,9 +1311,14 @@ public static class NetworkManager {
     }
 
     /// <summary>Self only: cast request violated minimum interval after cast start.</summary>
-    public static ServerMessage CreateSpellCastFailed() {
+    public static ServerMessage CreateSpellCastFailed(SpellCastFailReason reason = SpellCastFailReason.Unspecified) {
+        var failed = new SpellCastFailed();
+        if (reason != SpellCastFailReason.Unspecified) {
+            failed.Reason = reason;
+        }
+
         return new ServerMessage {
-            SpellCastFailed = new SpellCastFailed(),
+            SpellCastFailed = failed,
         };
     }
 

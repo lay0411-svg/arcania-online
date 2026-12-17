@@ -204,7 +204,8 @@
     "name": "Red Potion",
     "itemType": "misc",
     "stackable": true,
-    "consumable": true
+    "consumable": true,
+    "restoreHp": 150
   },
   {
     "id": 37,
@@ -915,21 +916,24 @@
     "name": "Big Red Potion",
     "itemType": "misc",
     "stackable": true,
-    "consumable": true
+    "consumable": true,
+    "restoreHp": 400
   },
   {
     "id": 165,
     "name": "Blue Potion",
     "itemType": "misc",
     "stackable": true,
-    "consumable": true
+    "consumable": true,
+    "restoreMp": 40
   },
   {
     "id": 166,
     "name": "Big Blue Potion",
     "itemType": "misc",
     "stackable": true,
-    "consumable": true
+    "consumable": true,
+    "restoreMp": 100
   },
   {
     "id": 167,
@@ -1652,14 +1656,16 @@
     "name": "Super Red Potion",
     "itemType": "misc",
     "stackable": true,
-    "consumable": true
+    "consumable": true,
+    "restoreHp": 800
   },
   {
     "id": 308,
     "name": "Super Blue Potion",
     "itemType": "misc",
     "stackable": true,
-    "consumable": true
+    "consumable": true,
+    "restoreMp": 200
   },
   {
     "id": 309,

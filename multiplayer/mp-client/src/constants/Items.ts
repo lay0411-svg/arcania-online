@@ -260,6 +260,10 @@ export interface Item {
     consumable?: true;
     /** Sound name to play when item is consumed (e.g. 'E28'). */
     consumptionSound?: string;
+    /** HP the server restores when this item is consumed (server items_directory); display only. */
+    restoreHp?: number;
+    /** MP the server restores when this item is consumed (server items_directory); display only. */
+    restoreMp?: number;
     /** Item effects (server items_directory; indices match ItemEffect wire order). */
     effects?: Effect[];
     /** Weapon type for attack behavior; server uses 0 = melee, 1 = bow (client WeaponType.BOW). */
@@ -331,6 +335,8 @@ function mergeWithItemDirectory(base: Item): Item {
         consumable: sv.consumable === true ? true : undefined,
         effects: effects.length ? effects : undefined,
         weaponType,
+        ...(sv.restoreHp !== undefined ? { restoreHp: sv.restoreHp } : {}),
+        ...(sv.restoreMp !== undefined ? { restoreMp: sv.restoreMp } : {}),
         ...(serverEquipGender !== undefined ? { gender: serverEquipGender } : {}),
     };
 }

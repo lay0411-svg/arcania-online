@@ -35,6 +35,16 @@ public static class Casting {
             return;
         }
 
+        // The price is checked before anything else happens, so a cast the character cannot afford never starts a cast bar,
+        // never breaks invisibility and never touches MP. The client's own MP number is not consulted.
+        var mpCost = Math.Max(0, spell.MpCost ?? 0);
+        if (!player.HasMpFor(mpCost)) {
+            Console.WriteLine(
+                $"[GameWorld:{wr.WorldId}] Spell cast refused for lack of MP: player {player.PlayerId} spell {spell.Id} ({spell.Name}) cost={mpCost} mp={player.Mp}/{player.MaxMp}.");
+            NetworkManager.SendToPlayer(player, NetworkManager.CreateSpellCastFailed(SpellCastFailReason.NotEnoughMp));
+            return;
+        }
+
         if (player.SpawnProtection) {
             Spawn.DisableSpawnProtectionAndNotify(wr, player);
         }
@@ -115,8 +125,26 @@ public static class Casting {
             return;
         }
 
+        // MP is spent here and only here: every earlier failure (no pending spell, cast bar not finished, unknown spell,
+        // target outside the camera) returned before this line, so a refused cast never costs mana. Clearing the pending
+        // spell is what makes the charge exactly-once: a replayed or duplicated cast request finds no pending spell and is
+        // refused without touching MP again.
+        var mpCost = Math.Max(0, spell.MpCost ?? 0);
+        if (!player.TrySpendMp(mpCost)) {
+            Console.WriteLine(
+                $"[GameWorld:{worldIdForLogging}] Spell cast refused for lack of MP at release: player {player.PlayerId} spell {spell.Id} ({spell.Name}) cost={mpCost} mp={player.Mp}/{player.MaxMp}.");
+            player.ClearRequestedSpell();
+            NetworkManager.SendToPlayer(player, NetworkManager.CreateSpellCastFailed(SpellCastFailReason.NotEnoughMp));
+            return;
+        }
+
         player.ClearRequestedSpell();
         TemporaryEffects.BreakInvisibilityIfPresent(wr, player);
+
+        if (mpCost > 0) {
+            // The HUD's MP gauge follows this message; the client never subtracts the cost on its own.
+            NetworkManager.SendToPlayer(player, NetworkManager.CreateHpUpdated(player.Hp, player.MaxHp, player.Mp, player.MaxMp));
+        }
 
         if (!spell.DamageType.HasValue) {
             var buffCastMessage = NetworkManager.CreateCastDirectionalAoeSpell(

@@ -714,7 +714,7 @@ public sealed class GameWorld : IWorkerWorld {
                 Inventory.HandleUnequipItemRequest(gameWorldRef, playerConnection, message.Message.UnequipItemRequest);
                 break;
             case ClientMessage.PayloadOneofCase.ConsumeItemRequest:
-                Inventory.HandleConsumeItemRequest(gameWorldRef, playerConnection, message.Message.ConsumeItemRequest);
+                Consumables.HandleConsumeItemRequest(gameWorldRef, playerConnection, message.Message.ConsumeItemRequest);
                 break;
             case ClientMessage.PayloadOneofCase.PlayerItemDropRequested:
                 HandlePlayerItemDropRequested(playerConnection, message.Message.PlayerItemDropRequested);

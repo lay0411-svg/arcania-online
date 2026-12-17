@@ -532,7 +532,15 @@ message CastEffect {
   int32 y = 4;
 }
 
+// Why the server refused a cast. The caster is told the reason so the client can say "not enough MP" instead of the
+// generic cast failure; every other rejection keeps the unspecified value.
+enum SpellCastFailReason {
+  SPELL_CAST_FAIL_REASON_UNSPECIFIED = 0;
+  SPELL_CAST_FAIL_REASON_NOT_ENOUGH_MP = 1;
+}
+
 message SpellCastFailed {
+  optional SpellCastFailReason reason = 1;
 }
 
 message PlayerAppearanceChanged {
@@ -583,6 +591,10 @@ message ItemDirectoryEntry {
   optional int32 weapon_type = 8;
   // When set, only this gender may equip the item (matches PlayerGender).
   optional PlayerGender equip_gender = 9;
+  // HP restored when the item is consumed (server clamps at max HP); omitted for items that do not restore HP.
+  optional int32 restore_hp = 10;
+  // MP restored when the item is consumed (server clamps at max MP); omitted for items that do not restore MP.
+  optional int32 restore_mp = 11;
 }
 
 message SpellEntry {
@@ -602,6 +614,8 @@ message SpellEntry {
   optional int32 projectile_distance_px = 13;
   // When true, the client may send spell_cast_request player_id / monster_id to snap the cast target to that entity (aim assist).
   optional bool aim_assist = 14;
+  // MP the server spends when this cast resolves (0 = free). Shown by the client; never trusted as input.
+  optional int32 mp_cost = 15;
   // Optional timed effects from spell catalog (buff-only and/or on-hit); matches server Spells.json temporaryEffects.
   repeated SpellTemporaryEffectSpec temporary_effects = 17;
 }

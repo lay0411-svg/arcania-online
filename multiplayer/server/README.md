@@ -141,6 +141,16 @@ HTTP response details: `201` register/character created, `400` invalid username/
 - **Persistence** — `PlayerPersistenceState` gains `Level`, `Exp`, `Hp`, `Mp` and `DamageOverride` at the end with defaults, so saves written before Phase 2-1 still load (level 1, full HP/MP, and a legacy `Damage` of 100 becomes "derive attack from level" while any other value stays a GM override). `DamageOverride` 0 means "from level"; a GM slider value above 0 is kept.
 - **Wire and client** — `InitialState` carries level/exp/exp_next/mp/max_mp/defense/damage_reduction_percent, `HpUpdated` carries mp/max_mp, and the server sends `PlayerProgress` (full snapshot), `ExpGained` and `LevelUp` (one per level, with that level's stats). `mp-client` renders the HUD (level badge, experience bar with numbers, HP and MP gauges, level-up banner) from those snapshots only, and shrinks to a slim bottom bar on 390×844 and 844×390 screens.
 
+### Combat resources: spell MP and HP/MP potions (Phase 2-2)
+
+- **Every spell has a price in `Spells.json`** (`mpCost`): 8 for Energy Bolt up to 60 for Mass Blizzard, 30 for Invisibility and 35 for Berserk. `Config.BuildSpellCatalog` rejects a negative or absurd value at startup, and `InitialState` passes the number to the client for display only.
+- **MP is spent by the server, once, at the moment the cast succeeds** (`Casting.HandleSpellCastRequest`): after the pending spell, the cast-bar timing and the camera-range checks pass, and before any effect is resolved. Every refusal (no pending spell, cast bar not finished, unknown spell, target out of range, not enough MP) returns earlier, so a refused cast never costs mana. The pending spell is cleared at the same point, which is what makes a replayed or duplicated `SpellCastRequest` fail without a second charge.
+- **Not enough MP is told, not guessed** — `HandleSpellCastStartRequest` refuses before the cast bar starts (no animation, no invisibility break) with `SpellCastFailed { reason: NOT_ENOUGH_MP }`; the client shows "Not enough MP!" and disables the Cast button while its last server snapshot is below the price. No packet from a client carries an MP value.
+- **The new MP reaches the HUD immediately** as `HpUpdated` (mp/max_mp) right after the deduction.
+- **Potions are data too** (`Items.json` `restoreHp` / `restoreMp`): Red 150 / Big Red 400 / Super Red 800, Blue 40 / Big Blue 100 / Super Blue 200. `Config.BuildItemCatalog` rejects a restore on anything that is not a consumable misc item, and `InitialState` sends the amounts so the inventory tooltip can show them.
+- **One unit is spent only when it does something** (`Helpers/Consumables`): a dead character, an unknown uid, a non-consumable, an item with no restore configured (the stamina potions and food have no modelled effect yet) and a potion whose gauge is already full are all refused with the item kept. Healing is clamped at max HP/MP, never revives, and a successful use sends the inventory delta plus `HpUpdated` and `PlayerProgress`.
+- **Kill rewards stay single-owner** — the credited attacker is the last player-sourced hit (melee, spell or ground-effect tick). With several attackers the killing blow takes the whole reward and the others get nothing; party play and contribution sharing do not exist yet.
+
 ## Tests
 
 The xUnit suite lives in [`multiplayer/server.tests`](../server.tests) and drives the real server types in-process (no socket required):
@@ -170,6 +180,7 @@ dotnet test multiplayer/server.tests
 | `SessionOwnershipBindingTests` | session stores account/character binding, clear on close, reattach requires same account/character, one live session per character |
 | `Characters/CharacterStoreAuditTests` | JSON-vs-SQLite audit reports identical/drifted/unregistered/skipped/missing-file rows and never writes either side |
 | `Leveling/CharacterGrowthTests` | level-1 baseline, experience and multi-level-ups, level-up growth and bonus heal, max-level ceiling, clamped abnormal stored values, kill experience paid once, damage reduction, save/reload, legacy-save migration, cross-account isolation, and the packaged level table versus the design formula |
+| `Combat/CombatResourceTests` | packaged spell prices and potion restores, catalog validation, MP spent once at a successful cast, every refusal that must cost nothing, no client packet that can set HP/MP, potion heal/clamp/one-unit rules and their refusals, level attack and defense as they land on the wire, kill reward to the killing blow only with two attackers, potion and mana state across save/reload |
 
 `Infrastructure/TestWorld` builds a real `GameWorld` from the repository configuration with captured outbound callbacks, so new tests (experience, level-up, stat allocation) only need `JoinPlayer` / `Send` / `Advance`.
 

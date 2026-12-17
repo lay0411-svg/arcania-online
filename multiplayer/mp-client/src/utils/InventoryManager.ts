@@ -1,5 +1,5 @@
 import type { Game } from 'phaser';
-import { EventBus } from '../game/EventBus';
+import { EventBus, type ToastRequestedEvent } from '../game/EventBus';
 import {
     type Effect,
     type EquipmentSlot,
@@ -33,6 +33,7 @@ import {
     SERVER_ITEM_MOVED_IN_BAG_RECEIVED,
     SERVER_ITEM_REMOVED_FROM_BAG_RECEIVED,
     SERVER_ITEM_UNEQUIPPED_RECEIVED,
+    TOAST_REQUESTED,
 } from '../constants/EventNames';
 import {
     ITEM_ADDED_SOUND,
@@ -45,6 +46,7 @@ import type { NetworkManager } from './NetworkManager';
 import type { InventorySnapshotEventData, ItemEquippedEventData, ItemUnequippedEventData } from '../Types';
 import { emitTintedInventorySpriteIfNeeded } from './SpriteUtils';
 import { playerDialogStore } from '../ui/store/PlayerDialog.store';
+import { playerHudStore } from '../ui/store/PlayerHud.store';
 import {
     getNetworkManager,
     getSoundManager,
@@ -184,6 +186,30 @@ export class InventoryManager {
             const networkManager = this.getNetworkManager();
             if (!networkManager) {
                 return;
+            }
+
+            // The server owns the rules (it refuses and keeps the item); this only saves a round trip and explains
+            // the refusal before it happens. MP/HP here are the server's last snapshot, never local arithmetic.
+            const restoreHp = itemDef.restoreHp ?? 0;
+            const restoreMp = itemDef.restoreMp ?? 0;
+            if (restoreHp <= 0 && restoreMp <= 0) {
+                EventBus.emit(TOAST_REQUESTED, {
+                    message: `${itemDef.name} has no effect yet.`,
+                    severity: 'warning',
+                } satisfies ToastRequestedEvent);
+                return;
+            }
+            const { hp, maxHp, mp, maxMp } = playerHudStore.state;
+            if (maxHp > 0 && maxMp > 0) {
+                const wouldRestoreHp = restoreHp > 0 && hp < maxHp;
+                const wouldRestoreMp = restoreMp > 0 && mp < maxMp;
+                if (!wouldRestoreHp && !wouldRestoreMp) {
+                    EventBus.emit(TOAST_REQUESTED, {
+                        message: restoreHp > 0 ? 'HP is already full.' : 'MP is already full.',
+                        severity: 'warning',
+                    } satisfies ToastRequestedEvent);
+                    return;
+                }
             }
 
             if (itemDef.consumptionSound) {

@@ -19,6 +19,10 @@ export interface InventoryItemHoverInfo {
     stackable?: boolean;
     /** When true, item is consumable (double-click to use). */
     consumable?: boolean;
+    /** HP the server restores when consumed; shown as "Restores" so the player knows what a potion is worth. */
+    restoreHp?: number;
+    /** MP the server restores when consumed. */
+    restoreMp?: number;
     /** Hex color for GLOW effect (base or overridden). Shown as "Appearance glow" when set. */
     appearanceGlowColor?: number;
     /** Hex color for GLARE effect (base or overridden). Shown as "Appearance glare" when set. */

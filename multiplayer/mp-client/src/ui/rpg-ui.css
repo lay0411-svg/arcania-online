@@ -652,6 +652,31 @@
 }
 
 /* ------------------------------------------------------------------ */
+/* Cast dialog (Phase 2-2): the spell's MP price next to the caster's  */
+/* current MP, so a spell the character cannot pay for is obvious.     */
+/* ------------------------------------------------------------------ */
+
+.cast-dialog-mp {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    font-family: 'Georgia', serif;
+    font-size: 13px;
+    white-space: nowrap;
+}
+
+.cast-dialog-warning {
+    margin-top: 4px;
+    color: #df5d2c;
+    font-family: 'Georgia', serif;
+    font-size: 12px;
+    text-align: center;
+    line-height: 1.2;
+    overflow-wrap: anywhere;
+}
+
+/* ------------------------------------------------------------------ */
 /* Character HUD (Phase 2-1): level, experience, HP and MP             */
 /* Bottom-left so it never fights the dialog stack or the minimap.     */
 /* ------------------------------------------------------------------ */

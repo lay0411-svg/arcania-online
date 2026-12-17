@@ -540,6 +540,56 @@ public class GameWorldPlayer : GameWorldActionableEntity {
         hp = Math.Max(0, hp - damage);
     }
 
+    /// <summary>True when this character can pay <paramref name="cost"/> MP right now (a cost of 0 or less is always affordable).</summary>
+    public bool HasMpFor(int cost) => cost <= 0 || mp >= cost;
+
+    /// <summary>
+    /// Spends <paramref name="cost"/> MP for one resolved spell cast. Returns <see langword="false"/> and changes nothing when
+    /// the character cannot afford it, so a refused cast never costs mana. The server is the only writer of <see cref="mp"/>.
+    /// </summary>
+    public bool TrySpendMp(int cost) {
+        if (cost <= 0) {
+            return true;
+        }
+        if (mp < cost) {
+            return false;
+        }
+
+        mp -= cost;
+        return true;
+    }
+
+    /// <summary>True when current HP is already at the maximum, so an HP potion would do nothing.</summary>
+    public bool IsAtFullHp => hp >= maxHp;
+
+    /// <summary>True when current MP is already at the maximum, so an MP potion would do nothing.</summary>
+    public bool IsAtFullMp => mp >= maxMp;
+
+    /// <summary>
+    /// Restores up to <paramref name="amount"/> HP, clamped at <see cref="maxHp"/>; returns the HP actually restored.
+    /// A dead character stays dead: healing never revives, only <see cref="ApplyResurrection"/> does.
+    /// </summary>
+    public int RestoreHp(int amount) {
+        if (amount <= 0 || IsDead) {
+            return 0;
+        }
+
+        var before = hp;
+        hp = Math.Min(maxHp, (int)Math.Min(int.MaxValue, (long)hp + amount));
+        return hp - before;
+    }
+
+    /// <summary>Restores up to <paramref name="amount"/> MP, clamped at <see cref="maxMp"/>; returns the MP actually restored.</summary>
+    public int RestoreMp(int amount) {
+        if (amount <= 0) {
+            return 0;
+        }
+
+        var before = mp;
+        mp = Math.Min(maxMp, (int)Math.Min(int.MaxValue, (long)mp + amount));
+        return mp - before;
+    }
+
     /// <summary>Invoked from combat fan-out after HP loss; clears pending timed logout server-side when applicable.</summary>
     public void NotifyCombatDamageMayCancelLogout() {
         interruptLogoutDueToCombat();

@@ -86,6 +86,16 @@ export enum SaveCharacterResult {
   UNRECOGNIZED = -1,
 }
 
+/**
+ * Why the server refused a cast. The caster is told the reason so the client can say "not enough MP" instead of the
+ * generic cast failure; every other rejection keeps the unspecified value.
+ */
+export enum SpellCastFailReason {
+  SPELL_CAST_FAIL_REASON_UNSPECIFIED = 0,
+  SPELL_CAST_FAIL_REASON_NOT_ENOUGH_MP = 1,
+  UNRECOGNIZED = -1,
+}
+
 export interface ClientMessage {
   payload:
     | { $case: "pingRequest"; value: PingRequest }
@@ -556,6 +566,7 @@ export interface CastEffect {
 }
 
 export interface SpellCastFailed {
+  reason?: SpellCastFailReason | undefined;
 }
 
 export interface PlayerAppearanceChanged {
@@ -607,7 +618,15 @@ export interface ItemDirectoryEntry {
     | number
     | undefined;
   /** When set, only this gender may equip the item (matches PlayerGender). */
-  equipGender?: PlayerGender | undefined;
+  equipGender?:
+    | PlayerGender
+    | undefined;
+  /** HP restored when the item is consumed (server clamps at max HP); omitted for items that do not restore HP. */
+  restoreHp?:
+    | number
+    | undefined;
+  /** MP restored when the item is consumed (server clamps at max MP); omitted for items that do not restore MP. */
+  restoreMp?: number | undefined;
 }
 
 export interface SpellEntry {
@@ -634,6 +653,10 @@ export interface SpellEntry {
   /** When true, the client may send spell_cast_request player_id / monster_id to snap the cast target to that entity (aim assist). */
   aimAssist?:
     | boolean
+    | undefined;
+  /** MP the server spends when this cast resolves (0 = free). Shown by the client; never trusted as input. */
+  mpCost?:
+    | number
     | undefined;
   /** Optional timed effects from spell catalog (buff-only and/or on-hit); matches server Spells.json temporaryEffects. */
   temporaryEffects: SpellTemporaryEffectSpec[];
@@ -7675,11 +7698,14 @@ export const CastEffect: MessageFns<CastEffect> = {
 };
 
 function createBaseSpellCastFailed(): SpellCastFailed {
-  return {};
+  return { reason: undefined };
 }
 
 export const SpellCastFailed: MessageFns<SpellCastFailed> = {
-  encode(_: SpellCastFailed, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+  encode(message: SpellCastFailed, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.reason !== undefined) {
+      writer.uint32(8).int32(message.reason);
+    }
     return writer;
   },
 
@@ -7696,6 +7722,14 @@ export const SpellCastFailed: MessageFns<SpellCastFailed> = {
       while (reader.pos < end) {
         const tag = reader.uint32();
         switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.reason = reader.int32() as any;
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -7711,8 +7745,9 @@ export const SpellCastFailed: MessageFns<SpellCastFailed> = {
   create<I extends Exact<DeepPartial<SpellCastFailed>, I>>(base?: I): SpellCastFailed {
     return SpellCastFailed.fromPartial(base ?? ({} as any));
   },
-  fromPartial<I extends Exact<DeepPartial<SpellCastFailed>, I>>(_: I): SpellCastFailed {
+  fromPartial<I extends Exact<DeepPartial<SpellCastFailed>, I>>(object: I): SpellCastFailed {
     const message = createBaseSpellCastFailed();
+    message.reason = object.reason ?? undefined;
     return message;
   },
 };
@@ -8187,6 +8222,8 @@ function createBaseItemDirectoryEntry(): ItemDirectoryEntry {
     effects: [],
     weaponType: undefined,
     equipGender: undefined,
+    restoreHp: undefined,
+    restoreMp: undefined,
   };
 }
 
@@ -8218,6 +8255,12 @@ export const ItemDirectoryEntry: MessageFns<ItemDirectoryEntry> = {
     }
     if (message.equipGender !== undefined) {
       writer.uint32(72).int32(message.equipGender);
+    }
+    if (message.restoreHp !== undefined) {
+      writer.uint32(80).int32(message.restoreHp);
+    }
+    if (message.restoreMp !== undefined) {
+      writer.uint32(88).int32(message.restoreMp);
     }
     return writer;
   },
@@ -8307,6 +8350,22 @@ export const ItemDirectoryEntry: MessageFns<ItemDirectoryEntry> = {
             message.equipGender = reader.int32() as any;
             continue;
           }
+          case 10: {
+            if (tag !== 80) {
+              break;
+            }
+
+            message.restoreHp = reader.int32();
+            continue;
+          }
+          case 11: {
+            if (tag !== 88) {
+              break;
+            }
+
+            message.restoreMp = reader.int32();
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -8333,6 +8392,8 @@ export const ItemDirectoryEntry: MessageFns<ItemDirectoryEntry> = {
     message.effects = object.effects?.map((e) => ItemEffectEntry.fromPartial(e)) || [];
     message.weaponType = object.weaponType ?? undefined;
     message.equipGender = object.equipGender ?? undefined;
+    message.restoreHp = object.restoreHp ?? undefined;
+    message.restoreMp = object.restoreMp ?? undefined;
     return message;
   },
 };
@@ -8352,6 +8413,7 @@ function createBaseSpellEntry(): SpellEntry {
     durationMs: undefined,
     projectileDistancePx: undefined,
     aimAssist: undefined,
+    mpCost: undefined,
     temporaryEffects: [],
   };
 }
@@ -8396,6 +8458,9 @@ export const SpellEntry: MessageFns<SpellEntry> = {
     }
     if (message.aimAssist !== undefined) {
       writer.uint32(112).bool(message.aimAssist);
+    }
+    if (message.mpCost !== undefined) {
+      writer.uint32(120).int32(message.mpCost);
     }
     for (const v of message.temporaryEffects) {
       SpellTemporaryEffectSpec.encode(v!, writer.uint32(138).fork()).join();
@@ -8520,6 +8585,14 @@ export const SpellEntry: MessageFns<SpellEntry> = {
             message.aimAssist = reader.bool();
             continue;
           }
+          case 15: {
+            if (tag !== 120) {
+              break;
+            }
+
+            message.mpCost = reader.int32();
+            continue;
+          }
           case 17: {
             if (tag !== 138) {
               break;
@@ -8558,6 +8631,7 @@ export const SpellEntry: MessageFns<SpellEntry> = {
     message.durationMs = object.durationMs ?? undefined;
     message.projectileDistancePx = object.projectileDistancePx ?? undefined;
     message.aimAssist = object.aimAssist ?? undefined;
+    message.mpCost = object.mpCost ?? undefined;
     message.temporaryEffects = object.temporaryEffects?.map((e) => SpellTemporaryEffectSpec.fromPartial(e)) || [];
     return message;
   },

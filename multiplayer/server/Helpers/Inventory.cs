@@ -71,18 +71,6 @@ public static class Inventory {
         ApplyInventoryMutation(wr, player, result);
     }
 
-    /// <summary>Consumes one bagged consumable item and sends the resulting self inventory delta.</summary>
-    public static void HandleConsumeItemRequest(GameWorldRef wr, GameWorldPlayer player, ConsumeItemRequest request) {
-        ArgumentNullException.ThrowIfNull(player);
-        ArgumentNullException.ThrowIfNull(request);
-
-        if (!player.InventoryManager.TryConsumeItem(request.ItemUid, out var result)) {
-            return;
-        }
-
-        ApplyInventoryMutation(wr, player, result);
-    }
-
     /// <summary>Removes one bag entry so the world can drop it onto the current cell as an authoritative ground-item stack entry.</summary>
     public static bool TryRemoveBagItemForGroundDrop(GameWorldRef wr, GameWorldPlayer player, long itemUid, out InventoryItemState? droppedItem) {
         ArgumentNullException.ThrowIfNull(player);

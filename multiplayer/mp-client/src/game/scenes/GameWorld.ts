@@ -237,7 +237,7 @@ import {
 import { getTeleportSourceCellsFromLocSets } from '../../utils/NetworkManager';
 import { runSafeSync, subscribeSafe } from '../../utils/SafeEntry';
 import { drawEffect, type DrawEffectOptions } from '../../utils/EffectUtils';
-import { GroundEffectType, MonsterEntityState } from '../../proto/generated/network';
+import { GroundEffectType, MonsterEntityState, SpellCastFailReason } from '../../proto/generated/network';
 import {
     areMonsterAssetsLoaded,
     loadMonsterAssetsOnDemand,
@@ -826,8 +826,11 @@ export class GameWorld extends Scene {
         subscribeSafe('GameWorld', SPELL_CAST_CANCELLED_RECEIVED, (data: SpellCastCancelledEventData) => {
             this.handleSpellCastCancelled(data);
         });
-        subscribeSafe('GameWorld', SPELL_CAST_FAILED_RECEIVED, () => {
-            this.player?.onSpellCastRejected();
+        subscribeSafe('GameWorld', SPELL_CAST_FAILED_RECEIVED, (data?: { reason?: SpellCastFailReason }) => {
+            // The server's reason is the only thing that decides the wording; the client never guesses why it failed.
+            this.player?.onSpellCastRejected(
+                data?.reason === SpellCastFailReason.SPELL_CAST_FAIL_REASON_NOT_ENOUGH_MP ? 'Not enough MP!' : undefined,
+            );
         });
         subscribeSafe('GameWorld', CAST_AOE_SPELL_RECEIVED, (data: CastAoeSpellEventData) => {
             this.handleCastAoeSpell(data);

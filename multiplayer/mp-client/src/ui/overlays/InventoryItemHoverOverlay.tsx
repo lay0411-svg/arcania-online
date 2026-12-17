@@ -116,6 +116,18 @@ export function InventoryItemHoverOverlay() {
                         <span className="rpg-stat-value">true</span>
                     </div>
                 )}
+                {hoverInfo.restoreHp !== undefined && (
+                    <div className="rpg-stat-item">
+                        <span className="rpg-stat-label">Restores HP:</span>
+                        <span className="rpg-stat-value" data-testid="hover-restore-hp">{hoverInfo.restoreHp}</span>
+                    </div>
+                )}
+                {hoverInfo.restoreMp !== undefined && (
+                    <div className="rpg-stat-item">
+                        <span className="rpg-stat-label">Restores MP:</span>
+                        <span className="rpg-stat-value" data-testid="hover-restore-mp">{hoverInfo.restoreMp}</span>
+                    </div>
+                )}
                 {hoverInfo.stackable && (
                     <div className="rpg-stat-item">
                         <span className="rpg-stat-label">Quantity:</span>

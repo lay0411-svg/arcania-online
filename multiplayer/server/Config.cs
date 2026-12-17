@@ -10,6 +10,18 @@ namespace Server;
 /// Validates <see cref="SettingsConfig"/> invariants after deserialization.
 /// </summary>
 public static class Config {
+    /// <summary>
+    /// Upper bound for one spell's <c>mpCost</c>. The highest max MP the level curve reaches is 590, so a thousand is a
+    /// generous ceiling that still catches a fat-fingered config value before it becomes an uncastable spell.
+    /// </summary>
+    public const int MaxSpellMpCost = 1_000;
+
+    /// <summary>
+    /// Upper bound for one consumable's <c>restoreHp</c> / <c>restoreMp</c>. The restore is clamped at the player's maximum
+    /// anyway; the bound only rejects a value that could never be intended.
+    /// </summary>
+    public const int MaxItemRestore = 100_000;
+
     /// <summary>Deserializer options shared by all config file loads.</summary>
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
 
@@ -394,6 +406,10 @@ public static class Config {
                 throw new InvalidOperationException(
                     $"Spells.json entry at index {i} has attackType ({saty}); expected {(int)AttackType.NoInterrupt}, {(int)AttackType.Interrupt}, {(int)AttackType.Stun}, or {(int)AttackType.Knockback}.");
             }
+            if (spell.MpCost is int mpCost && (mpCost < 0 || mpCost > MaxSpellMpCost)) {
+                throw new InvalidOperationException(
+                    $"Spells.json entry at index {i} (id {spell.Id}) has mpCost ({mpCost}); expected 0..{MaxSpellMpCost}.");
+            }
         }
 
         return spells.ToDictionary(spell => spell.Id);
@@ -427,6 +443,19 @@ public static class Config {
             if (item.Gender is int g && g is not (0 or 1)) {
                 throw new InvalidOperationException(
                     $"Items.json entry id {item.Id} has gender {g}; expected 0 (male) or 1 (female).");
+            }
+            if (item.RestoreHp is int restoreHp && (restoreHp < 0 || restoreHp > MaxItemRestore)) {
+                throw new InvalidOperationException(
+                    $"Items.json entry id {item.Id} has restoreHp ({restoreHp}); expected 0..{MaxItemRestore}.");
+            }
+            if (item.RestoreMp is int restoreMp && (restoreMp < 0 || restoreMp > MaxItemRestore)) {
+                throw new InvalidOperationException(
+                    $"Items.json entry id {item.Id} has restoreMp ({restoreMp}); expected 0..{MaxItemRestore}.");
+            }
+            if ((item.RestoreHp > 0 || item.RestoreMp > 0) &&
+                (!string.Equals(item.ItemType, "misc", StringComparison.Ordinal) || item.Consumable != true)) {
+                throw new InvalidOperationException(
+                    $"Items.json entry id {item.Id} defines restoreHp/restoreMp but is not a consumable misc item (itemType '{item.ItemType}', consumable {item.Consumable}); only consumables can restore HP or MP.");
             }
         }
 
@@ -849,7 +878,14 @@ public record ItemConfig(
     /// <summary>0 = melee, 1 = bow; omit from JSON for melee.</summary>
     int? WeaponType = null,
     /// <summary>When set, only this gender may equip the item; 0 = male, 1 = female (matches <see cref="Mmorpg.Network.PlayerGender"/>).</summary>
-    int? Gender = null);
+    int? Gender = null,
+    /// <summary>
+    /// HP restored when the item is consumed (Phase 2-2); JSON <c>restoreHp</c>. The server clamps the result at max HP, so
+    /// an item never over-heals. Omitted for items that restore nothing.
+    /// </summary>
+    int? RestoreHp = null,
+    /// <summary>MP restored when the item is consumed (Phase 2-2); JSON <c>restoreMp</c>. Clamped at max MP.</summary>
+    int? RestoreMp = null);
 
 /// <summary>One timed effect row from <c>Spells.json</c> <c>temporaryEffects</c>; <c>duration</c> is ms. Optional modifiers are additive to 1 for speed: effective duration ms = base / (1 + sum(modifiers)); see <see cref="TemporaryEffectSpeedModifierMath"/>.</summary>
 public record SpellTimedEffectSpec(
@@ -885,7 +921,12 @@ public record SpellConfig(
     /// <summary>When true, clients may send optional aim-assist target ids on <c>SpellCastRequest</c> to snap the cast cell to that entity.</summary>
     bool? AimAssist = null,
     /// <summary>Buff-only and/or on-hit timed effects; JSON <c>temporaryEffects</c>; each <c>duration</c> is ms.</summary>
-    SpellTimedEffectSpec[]? TemporaryEffects = null);
+    SpellTimedEffectSpec[]? TemporaryEffects = null,
+    /// <summary>
+    /// MP the server spends when the cast resolves; JSON <c>mpCost</c>. This is the single source of a spell's price:
+    /// the client is told the number for display only, and the server never reads an MP value from a packet.
+    /// </summary>
+    int? MpCost = null);
 
 /// <summary>Optional axis-aligned dwell rectangle in map tiles; when omitted, worlds use full map bounds for that dwell entry.</summary>
 public record GameWorldDwellAreaBoundsConfig(int X1, int Y1, int X2, int Y2);

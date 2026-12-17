@@ -168,6 +168,8 @@ export interface SpellEntry {
     projectileDistancePx?: number;
     /** When true, cursor over a player/monster at cast confirm may send aim-assist ids on the spell cast request. */
     aimAssist?: boolean;
+    /** MP the server spends when this cast resolves (0 = free). Display only; the server decides the real charge. */
+    mpCost?: number;
     /** Buff-only and/or on-hit timed effects from server `temporaryEffects`. */
     temporaryEffects?: SpellTimedEffectSpec[];
 }

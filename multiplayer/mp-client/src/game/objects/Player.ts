@@ -1361,15 +1361,16 @@ export class Player extends GameObject {
     }
 
     /**
-     * Self only: server rejected the cast request (arrived before minimum interval after cast start).
+     * Self only: server rejected the cast request (arrived before minimum interval after cast start, or not enough MP).
+     * @param message text shown above the character; the server's reason picks it.
      */
-    public onSpellCastRejected(): void {
+    public onSpellCastRejected(message = 'Cast failed!'): void {
         if (!this.isLocalPlayer) {
             return;
         }
 
         new FloatingText(this.scene, {
-            text: 'Cast failed!',
+            text: message,
             x: this.getAnimatedPixelX(),
             y: this.getAnimatedPixelY() - 3 * TILE_SIZE + 20,
             fontSize: 16,

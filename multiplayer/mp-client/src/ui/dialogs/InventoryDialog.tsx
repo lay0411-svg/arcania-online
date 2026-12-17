@@ -285,6 +285,8 @@ export function InventoryDialog({
                 quantity: item.quantity ?? 1,
                 stackable: itemDef.stackable,
                 consumable: itemDef.consumable,
+                restoreHp: itemDef.restoreHp,
+                restoreMp: itemDef.restoreMp,
                 appearanceGlowColor: getGlowEffectColor(itemDef, item.effectOverrides),
                 appearanceGlareColor: getGlareEffectColor(itemDef, item.effectOverrides),
                 appearanceTintColor: getTintAppearanceEffectColor(itemDef, item.effectOverrides),

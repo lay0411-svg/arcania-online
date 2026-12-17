@@ -1487,6 +1487,9 @@ export class NetworkManager {
                     projectileDistancePx: spell.projectileDistancePx,
                     aimAssist: spell.aimAssist,
                 };
+                if (spell.mpCost !== undefined) {
+                    entry.mpCost = spell.mpCost;
+                }
                 if (spell.damageType !== undefined) {
                     entry.damageType = spell.damageType;
                 }
@@ -2357,8 +2360,8 @@ export class NetworkManager {
         } satisfies SpellCastCancelledEventData);
     }
 
-    private handleSpellCastFailed(_data: SpellCastFailed): void {
-        EventBus.emit(SPELL_CAST_FAILED_RECEIVED);
+    private handleSpellCastFailed(data: SpellCastFailed): void {
+        EventBus.emit(SPELL_CAST_FAILED_RECEIVED, { reason: data.reason });
     }
 
     private handleCastAoeSpell(data: CastAoeSpell): void {
