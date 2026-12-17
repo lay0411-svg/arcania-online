@@ -20,7 +20,7 @@ body {
     margin: 0;
     padding: 0;
     color: var(--rpg-parchment);
-    background-image: url('/assets/images/SiteBg.jpg');
+    background-image: url('./assets/images/SiteBg.jpg');
     background-size: cover;
     background-position: center;
     background-repeat: no-repeat;
