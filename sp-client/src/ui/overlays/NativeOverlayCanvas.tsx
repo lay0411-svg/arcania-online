@@ -16,6 +16,7 @@ import {
 } from '../../constants/EventNames';
 import { EventBus } from '../../game/EventBus';
 import type { NativeFloatingTextPayload } from '../../game/effects/FloatingText';
+import { getOverlayDpr, isMobileDevice } from '../../utils/DeviceProfile';
 
 type NativeOverlayCanvasProps = {
     gameRef: RefObject<Phaser.Game | null>;
@@ -194,7 +195,9 @@ export function NativeOverlayCanvas({ gameRef }: NativeOverlayCanvasProps) {
             const contentHeight = Math.max(0, height - borderTop - borderBottom);
             const overlayLeft = canvasRect.left - wrapperRect.left + borderLeft;
             const overlayTop = canvasRect.top - wrapperRect.top + borderTop;
-            const dpr = window.devicePixelRatio || 1;
+            // Cap the backing-store DPR (iPhone DPR 3 would allocate a huge 2D canvas for a sparse overlay).
+            const dpr = getOverlayDpr();
+            const isMobileUi = isMobileDevice();
 
             setStylePixelValue(canvas, 'left', overlayLeft);
             setStylePixelValue(canvas, 'top', overlayTop);
@@ -244,13 +247,14 @@ export function NativeOverlayCanvas({ gameRef }: NativeOverlayCanvasProps) {
 
             const loginButton = loginButtonRef.current;
             if (loginButton) {
-                const buttonWidth = 140 * scaleX;
-                const buttonHeight = 40 * scaleY;
+                // Keep at least a 48px-tall touch target on phones.
+                const buttonWidth = Math.max(140 * scaleX, isMobileUi ? 140 : 0);
+                const buttonHeight = Math.max(40 * scaleY, isMobileUi ? 48 : 0);
                 setStylePixelValue(loginButton, 'left', overlayLeft + contentWidth / 2 - buttonWidth / 2);
                 setStylePixelValue(loginButton, 'top', overlayTop + contentHeight * 0.65 - buttonHeight / 2);
                 setStylePixelValue(loginButton, 'width', buttonWidth);
                 setStylePixelValue(loginButton, 'height', buttonHeight);
-                loginButton.style.fontSize = `${Math.max(20, Math.round(20 * Math.max(scaleX, scaleY)))}px`;
+                loginButton.style.fontSize = `${Math.max(isMobileUi ? 18 : 20, Math.round(20 * Math.max(scaleX, scaleY)))}px`;
             }
 
             const loginTitle = loginTitleRef.current;
@@ -266,6 +270,7 @@ export function NativeOverlayCanvas({ gameRef }: NativeOverlayCanvasProps) {
                     contentWidth,
                     contentHeight,
                     scaleY,
+                    isMobileUi,
                 );
             }
 
@@ -518,16 +523,20 @@ function applyLoginTitleLayout(
     contentWidth: number,
     contentHeight: number,
     scaleY: number,
+    isMobileUi: boolean,
 ): void {
-    const titleFontSize = 56 * scaleY;
-    const subtitleFontSize = 28 * scaleY;
-    const padding = 30 * scaleY;
+    const titleFontSize = Math.max(56 * scaleY, isMobileUi ? 30 : 0);
+    const subtitleFontSize = Math.max(28 * scaleY, isMobileUi ? 16 : 0);
+    const padding = Math.max(30 * scaleY, isMobileUi ? 6 : 0);
     const titleCenterY = contentHeight * 0.25;
-    const subtitleCenterY = titleCenterY + 60 * scaleY;
+    const baseLineGap = 60 * scaleY;
+    const minLineGap = titleFontSize / 2 + subtitleFontSize / 2 + 4;
+    const lineGap = Math.max(baseLineGap, isMobileUi ? minLineGap : 0);
+    const subtitleCenterY = titleCenterY + lineGap;
     const stripeTop = titleCenterY - titleFontSize / 2 - padding;
     const stripeBottom = subtitleCenterY + subtitleFontSize / 2 + padding;
     const stripeHeight = stripeBottom - stripeTop;
-    const titleGap = 60 * scaleY - titleFontSize / 2 - subtitleFontSize / 2;
+    const titleGap = Math.max(2, lineGap - titleFontSize / 2 - subtitleFontSize / 2);
 
     setStylePixelValue(titleContainer, 'left', overlayLeft);
     setStylePixelValue(titleContainer, 'top', overlayTop + stripeTop);

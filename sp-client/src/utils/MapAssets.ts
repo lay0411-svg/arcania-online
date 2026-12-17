@@ -31,6 +31,20 @@ export function shouldLoadMapAssetsOnDemand(): boolean {
     return LOAD_MAP_ASSETS_ON_DEMAND;
 }
 
+/**
+ * Forgets loaded tile pack promises so textures released by the mobile memory profile can be
+ * fetched and rebuilt again (e.g. on map switch or re-enabling map tile rendering).
+ */
+export function clearTilePackCache(scene: Scene): void {
+    getTilePackPromises(scene).clear();
+}
+
+/** Fetches any tile pack textures required by the map that are not currently loaded. */
+export async function ensureMapTilePacksLoaded(scene: Scene, hbMap: HBMap): Promise<void> {
+    const tileAssets = resolveTileSpriteAssets(collectRequiredTileIndices(hbMap));
+    await Promise.all(tileAssets.map((a) => loadTileSpritePackOnce(scene, a)));
+}
+
 function getMapAssetByFileName(mapFileName: string): AssetData {
     const asset = ASSETS.find(
         (a) => a.assetType === AssetType.MAP && a.fileName === mapFileName,
@@ -155,6 +169,9 @@ export async function prepareMapForGameWorld(scene: Scene, mapFileName: string):
     const map = new HBMap(mapKey);
     map.loadFromBuffer(buffer);
 
+    // A new map load starts from a clean tile-pack promise cache (previous map's textures may have
+    // been released by the mobile memory profile).
+    clearTilePackCache(scene);
     const tileAssets = resolveTileSpriteAssets(collectRequiredTileIndices(map));
     await Promise.all(tileAssets.map((a) => loadTileSpritePackOnce(scene, a)));
 

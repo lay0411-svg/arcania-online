@@ -419,3 +419,279 @@ body::before {
     margin: 0;
     width: 100%;
 }
+/* ==========================================================================
+   Mobile / iOS Safari support (touch controls, viewport fit, bottom-sheet dialogs)
+   ========================================================================== */
+
+html,
+body {
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+}
+
+@media (max-width: 900px), (pointer: coarse) {
+    html,
+    body {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        overscroll-behavior: none;
+        touch-action: none;
+        -webkit-user-select: none;
+        user-select: none;
+        -webkit-touch-callout: none;
+    }
+
+    #app {
+        height: 100vh;
+        height: 100dvh;
+        padding-top: env(safe-area-inset-top);
+        padding-bottom: env(safe-area-inset-bottom);
+        box-sizing: border-box;
+    }
+
+    #game-container {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+    #game-container:not(.fullscreen) canvas {
+        width: min(100vw, calc(100vh * 1024 / 576)) !important;
+        width: min(100vw, calc(100dvh * 1024 / 576)) !important;
+        height: auto !important;
+        margin: 0 !important;
+        aspect-ratio: 1024 / 576;
+        box-sizing: border-box;
+    }
+
+    #game-container.fullscreen canvas {
+        width: 100vw !important;
+        height: 100vh !important;
+        object-fit: contain;
+    }
+
+    .native-overlay-canvas,
+    .native-overlay-background {
+        touch-action: none;
+    }
+
+    /* Dialogs become scrollable bottom sheets instead of draggable windows. */
+    .draggable-dialog {
+        left: 8px !important;
+        right: 8px !important;
+        top: auto !important;
+        bottom: calc(64px + env(safe-area-inset-bottom, 0px)) !important;
+        width: auto !important;
+        min-width: 0 !important;
+        max-width: none !important;
+        max-height: 56vh !important;
+        max-height: 56dvh !important;
+        transform: none !important;
+        touch-action: pan-y;
+    }
+
+    .draggable-dialog-header {
+        padding: 10px 14px;
+        font-size: 15px;
+        touch-action: none;
+    }
+
+    .draggable-dialog-content {
+        padding: 12px;
+        -webkit-overflow-scrolling: touch;
+        touch-action: pan-y;
+        overscroll-behavior: contain;
+    }
+
+    .draggable-dialog[data-dialog-id="minimap-dialog"] img {
+        max-width: 100%;
+        height: auto;
+    }
+
+    .button,
+    .native-overlay-login-button {
+        min-height: 44px;
+        touch-action: manipulation;
+    }
+}
+
+/* Touch control overlay (rendered only when the world is loaded on touch devices) */
+.touch-controls {
+    position: fixed;
+    inset: 0;
+    z-index: 9500;
+    pointer-events: none;
+    font-family: 'Georgia', serif;
+    -webkit-user-select: none;
+    user-select: none;
+}
+
+.touch-controls > * {
+    pointer-events: auto;
+}
+
+.touch-joystick {
+    position: absolute;
+    left: max(14px, env(safe-area-inset-left, 0px));
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    width: 136px;
+    height: 136px;
+    box-sizing: border-box;
+    border-radius: 50%;
+    background: rgba(45, 24, 16, 0.55);
+    border: 2px solid rgba(212, 175, 55, 0.75);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(212, 175, 55, 0.25);
+    touch-action: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: opacity 0.15s;
+}
+
+.touch-joystick__ring {
+    position: absolute;
+    inset: 12px;
+    border-radius: 50%;
+    border: 2px dashed rgba(212, 175, 55, 0.35);
+    pointer-events: none;
+}
+
+.touch-joystick__knob {
+    width: 56px;
+    height: 56px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 35% 30%, #b87333, #6b4423 70%);
+    border: 2px solid #d4af37;
+    box-shadow: 0 3px 8px rgba(0, 0, 0, 0.55);
+    pointer-events: none;
+    will-change: transform;
+}
+
+.touch-actions {
+    position: absolute;
+    right: max(10px, env(safe-area-inset-right, 0px));
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    display: flex;
+    align-items: flex-end;
+    gap: 10px;
+}
+
+.touch-actions-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 54px);
+    gap: 8px;
+}
+
+.touch-btn {
+    width: 54px;
+    height: 54px;
+    min-width: 48px;
+    min-height: 48px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    padding: 0;
+    margin: 0;
+    background: rgba(45, 24, 16, 0.85);
+    color: #f4e4c1;
+    border: 2px solid #704214;
+    border-radius: 10px;
+    font-family: 'Georgia', serif;
+    font-weight: 700;
+    line-height: 1;
+    box-shadow: 0 3px 8px rgba(0, 0, 0, 0.5);
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-user-select: none;
+    user-select: none;
+    cursor: pointer;
+}
+
+.touch-btn:active {
+    background: #6b4423;
+    transform: translateY(1px);
+}
+
+.touch-btn--active {
+    border-color: #d4af37;
+    color: #f4d03f;
+}
+
+.touch-btn__icon {
+    font-size: 20px;
+    line-height: 1;
+}
+
+.touch-btn__label {
+    font-size: 9px;
+    letter-spacing: 0.5px;
+    white-space: nowrap;
+}
+
+.touch-btn--attack {
+    width: 72px;
+    height: 72px;
+    min-width: 64px;
+    min-height: 64px;
+    border-radius: 50%;
+    border-color: #d4af37;
+    background: radial-gradient(circle at 35% 30%, #a33a2a, #4a1a12 75%);
+}
+
+.touch-btn--attack .touch-btn__icon {
+    font-size: 26px;
+}
+
+.touch-btn--attack .touch-btn__label {
+    font-size: 10px;
+}
+
+.touch-dialog-close {
+    position: fixed;
+    z-index: 20000;
+    top: calc(8px + env(safe-area-inset-top, 0px));
+    right: max(8px, env(safe-area-inset-right, 0px));
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+    border: 2px solid #d4af37;
+    background: #2d1810;
+    color: #f4e4c1;
+    font-size: 20px;
+    font-weight: 700;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.6);
+    touch-action: manipulation;
+    cursor: pointer;
+}
+
+.touch-controls--dialog-open .touch-joystick {
+    opacity: 0.35;
+}
+
+.renderer-fallback {
+    position: fixed;
+    inset: 0;
+    z-index: 30000;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    padding: 24px;
+    text-align: center;
+    color: var(--rpg-parchment);
+    background: rgba(26, 15, 10, 0.94);
+    font-family: 'Georgia', serif;
+    font-size: 17px;
+}
+
+.renderer-fallback__detail {
+    font-size: 12px;
+    opacity: 0.75;
+    word-break: break-word;
+}

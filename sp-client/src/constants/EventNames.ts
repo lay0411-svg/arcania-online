@@ -55,6 +55,10 @@ export const IN_UI_SUMMON_MONSTER = 'ui-summon-monster';
 export const IN_UI_SUMMON_NPC = 'ui-summon-npc';
 export const IN_UI_CAST_EFFECT = 'ui-cast-effect';
 export const IN_UI_CAST_SPELL = 'ui-cast-spell';
+/** Mobile virtual joystick movement vector { active, dx, dy } (-1..1). */
+export const IN_UI_TOUCH_MOVE = 'ui-touch-move';
+/** Mobile on-screen attack button pressed. */
+export const IN_UI_TOUCH_ATTACK = 'ui-touch-attack';
 export const IN_UI_KILL_ALL_MONSTERS = 'ui-kill-all-monsters';
 export const IN_UI_KILL_ALL_NPCS = 'ui-kill-all-npcs';
 export const IN_UI_KILL_ALL_EFFECTS = 'ui-kill-all-effects';

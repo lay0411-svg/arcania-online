@@ -35,8 +35,10 @@ import { playerDialogStore, setPlayerDialogOpen } from './ui/store/PlayerDialog.
 import { inventoryDialogStore, setInventoryDialogOpen } from './ui/store/InventoryDialog.store';
 import { itemDialogStore, setItemDialogOpen } from './ui/store/ItemDialog.store';
 import { appStore, setCursorSpriteKey } from './ui/store/App.store';
-import { CURSOR_ATTACK, CURSOR_CAST_READY, CURSOR_CASTING, CURSOR_GRAB_1, CURSOR_GRAB_2 } from './constants/SpriteKeys';
+import { CURSOR_GRAB_1, CURSOR_GRAB_2 } from './constants/SpriteKeys';
 import { deathDialogStore } from './ui/store/DeathDialog.store';
+import { TouchControls } from './ui/overlays/TouchControls';
+import { isMobileDevice, isTouchDevice } from './utils/DeviceProfile';
 
 const DIALOG_STACK_POSITION = { x: DIALOG_START_X, y: DIALOG_START_Y };
 /** Position for dialogs opened from Controls - placed next to ControlsDialog (min-width 350px at x=20), ~310px from left */
@@ -113,8 +115,13 @@ function App()
     const showItemDialog = useStore(itemDialogStore, (state) => state.isOpen);
     // Check localStorage to see if About dialog was already dismissed
     const showDeathDialog = useStore(deathDialogStore, (state) => state.isOpen);
+    const [isTouchUi] = useState(() => isTouchDevice());
     const [showAboutDialog, setShowAboutDialog] = useState(() => {
         if (typeof window === 'undefined') {
+            return false;
+        }
+        // On phones the About dialog covers the login button; don't auto-show it there.
+        if (isMobileDevice()) {
             return false;
         }
         const aboutDismissed = localStorage.getItem(ABOUT_DISMISSED_STORAGE_KEY);
@@ -131,6 +138,20 @@ function App()
     useEffect(() => {
         const handleMapLoaded = () => {
             setIsMapLoaded(true);
+            if (isMobileDevice()) {
+                // Mobile uses the touch control overlay instead of auto-opening dialogs that
+                // would cover the whole phone screen. The minimap store defaults to open, so
+                // close it on the initial map load (it can still be opened from the MINI button).
+                if (!hasInitialMapLoadRef.current) {
+                    hasInitialMapLoadRef.current = true;
+                    setMinimapDialogOpen(false);
+                }
+                setMinimapDialogPosition({
+                    x: Math.max(8, window.innerWidth - 300 - 8),
+                    y: 8,
+                });
+                return;
+            }
             setControlsDialogOpen(true);
             if (!hasInitialMapLoadRef.current) {
                 hasInitialMapLoadRef.current = true;
@@ -510,6 +531,9 @@ function App()
     // In fullscreen, hovering the browser's "exit fullscreen" toast resets cursor to OS default.
     // Force a brief state change (grab for 1ms then back) to kick the browser into re-applying our cursor.
     useEffect(() => {
+        if (isTouchDevice()) {
+            return;
+        }
         let forceRefreshTimeout: ReturnType<typeof setTimeout> | null = null;
 
         const interval = setInterval(() => {
@@ -693,6 +717,8 @@ function App()
                         onBringToFront={() => bringDialogToFront('about-dialog')}
                     />
                 )}
+
+                {isMapLoaded && isTouchUi && <TouchControls />}
             </div>
         </DndContext>
     )

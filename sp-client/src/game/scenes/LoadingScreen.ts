@@ -15,6 +15,8 @@ import {
     NATIVE_OVERLAY_LOADING_SCREEN_SHOWN,
 } from '../../constants/EventNames';
 import { SPLASH_BACKGROUND_IMAGE_SRC } from '../../constants/SceneOverlays';
+import { isLowMemoryProfile } from '../../utils/DeviceProfile';
+import { isDeferredEffectSprite } from '../../utils/EffectAssets';
 
 /**
  * Initial loading scene. Displays progress bar while loading assets (sprites, maps, music).
@@ -462,32 +464,41 @@ export class LoadingScreen extends Scene {
         );
         
         const spritesStart = performance.now();
-        await Promise.all(
-            spriteAssets.map(async asset => {
-                if (!asset.spriteType) {
-                    throw new Error(`Sprite asset ${asset.key} is missing spriteType`);
+        const loadSpriteAsset = async (asset: AssetData) => {
+            if (!asset.spriteType) {
+                throw new Error(`Sprite asset ${asset.key} is missing spriteType`);
+            }
+            try {
+                console.log(`[LoadingScreen] Loading sprite: ${asset.key} (${asset.fileName})`);
+                const hbFile = new HBSpriteFile(
+                    asset.key,
+                    asset.spriteType,
+                    asset.exportFramesAsDataUrls || false,
+                    asset.tileStartIndex
+                );
+                await hbFile.load(this);
+                if (asset.key === 'sprite-item-pack') {
+                    setItemPackSpriteSheets(this.game, hbFile.spriteSheets);
+                    setItemPackEmittedTintKeys(this.game, new Set<string>());
                 }
-                try {
-                    console.log(`[LoadingScreen] Loading sprite: ${asset.key} (${asset.fileName})`);
-                    const hbFile = new HBSpriteFile(
-                        asset.key,
-                        asset.spriteType,
-                        asset.exportFramesAsDataUrls || false,
-                        asset.tileStartIndex
-                    );
-                    await hbFile.load(this);
-                    if (asset.key === 'sprite-item-pack') {
-                        setItemPackSpriteSheets(this.game, hbFile.spriteSheets);
-                        setItemPackEmittedTintKeys(this.game, new Set<string>());
-                    }
-                    onSpriteLoaded();
-                } catch (error) {
-                    console.error(`[LoadingScreen] ❌ Failed to load sprite: ${asset.key} (${asset.fileName})`);
-                    console.error(`[LoadingScreen] Error details:`, error);
-                    throw error; // Re-throw to fail the loading process
-                }
-            })
-        );
+                onSpriteLoaded();
+            } catch (error) {
+                console.error(`[LoadingScreen] ❌ Failed to load sprite: ${asset.key} (${asset.fileName})`);
+                console.error(`[LoadingScreen] Error details:`, error);
+                throw error; // Re-throw to fail the loading process
+            }
+        };
+
+        if (isLowMemoryProfile()) {
+            // Mobile: decode sprite sheets one at a time so binary buffers, ImageBitmaps and
+            // GL textures do not all peak at once (avoids iOS Safari memory-pressure reloads).
+            for (const asset of spriteAssets) {
+                await loadSpriteAsset(asset);
+                await new Promise((resolve) => setTimeout(resolve, 0));
+            }
+        } else {
+            await Promise.all(spriteAssets.map((asset) => loadSpriteAsset(asset)));
+        }
         
         this.phaseTimings.parseSprites = performance.now() - spritesStart;
         console.log(`[LoadingScreen] ⏱️  Parse sprites: ${this.phaseTimings.parseSprites.toFixed(2)}ms (${spriteAssets.length} sprites)`);
@@ -510,12 +521,20 @@ export class LoadingScreen extends Scene {
 
     private getLoadingAssets(): AssetData[] {
         const all = getAssets();
-        if (!LOAD_MAP_ASSETS_ON_DEMAND) {
-            return all;
+        let assets = LOAD_MAP_ASSETS_ON_DEMAND
+            ? all.filter((a) => a.assetType !== AssetType.MAP && a.assetType !== AssetType.TILE_SPRITE)
+            : all;
+        if (isLowMemoryProfile()) {
+            // Defer large transient effect sprites; loaded on demand by EffectUtils/EffectAssets.
+            assets = assets.filter((a) => {
+                if (a.assetType !== AssetType.SPRITE || !a.key.startsWith('sprite-')) {
+                    return true;
+                }
+                const spriteName = a.key.slice('sprite-'.length);
+                return !isDeferredEffectSprite(spriteName);
+            });
         }
-        return all.filter(
-            (a) => a.assetType !== AssetType.MAP && a.assetType !== AssetType.TILE_SPRITE,
-        );
+        return assets;
     }
 
 }

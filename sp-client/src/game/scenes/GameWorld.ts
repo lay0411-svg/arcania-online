@@ -26,7 +26,7 @@ import { CameraManager } from '../../utils/CameraManager';
 import { getMusicManager, getGameStateManager, getLootManager, setDebugModeEnabled, setDisplayLargeItemsEnabled, setSoundManager } from '../../utils/RegistryUtils';
 import { playerDialogStore } from '../../ui/store/PlayerDialog.store';
 import { MapManager } from '../../utils/MapManager';
-import { prepareMapForGameWorld, shouldLoadMapAssetsOnDemand } from '../../utils/MapAssets';
+import { clearTilePackCache, ensureMapTilePacksLoaded, prepareMapForGameWorld, shouldLoadMapAssetsOnDemand } from '../../utils/MapAssets';
 import { collectEquippedItemAppearanceSpriteBasenamesForPrefetch, loadPlayerItemAppearanceOnDemand } from '../../utils/ItemAssets';
 import { SoundManager } from '../../utils/SoundManager';
 import { getMonsterData, MONSTERS } from '../../constants/Monsters';
@@ -81,12 +81,15 @@ import {
     OUT_MAP_LOADED,
     NATIVE_OVERLAY_MAP_LOADING_HIDDEN,
     NATIVE_OVERLAY_MAP_LOADING_SHOWN,
+    IN_UI_TOUCH_MOVE,
+    IN_UI_TOUCH_ATTACK,
 } from '../../constants/EventNames';
 import { AttackType, CastSpellEvent, Gender, MonsterAttackPlayerEvent, MonsterHoverInfo, SummonMonsterEvent, SummonNPCEvent } from '../../Types';
 import type { Effect } from '../../constants/Items';
 import { CastManager } from '../../utils/CastManager';
 import { WeatherManager } from '../../utils/WeatherManager';
 import { mapDialogStore } from '../../ui/store/MapDialog.store';
+import { isLowMemoryProfile } from '../../utils/DeviceProfile';
 
 /**
  * Main game scene. Manages player, monsters, NPCs, ground items, map, camera, input,
@@ -133,6 +136,12 @@ export class GameWorld extends Scene {
     private groundItems: GroundItem[] = [];
     /** Weather manager - rain particles and sound */
     private weatherManager: WeatherManager | undefined = undefined;
+    /** Virtual joystick vector from the mobile touch controls (-1..1) */
+    private touchMove: { active: boolean; dx: number; dy: number } = { active: false, dx: 0, dy: 0 };
+    /** Set when the on-screen attack button is pressed; consumed on the next update */
+    private touchAttackQueued = false;
+    /** Logs the first accepted touch movement command after each joystick press */
+    private touchMoveLogged = false;
 
     constructor() {
         super('GameWorld');
@@ -161,6 +170,7 @@ export class GameWorld extends Scene {
         this.setupMonsterEventListeners();
         this.setupLootEventListeners();
         this.setupInputManager();
+        this.setupTouchControlListeners();
         this.setupCameraStatsUpdateInterval();
 
         this.events.on('shutdown', () => {
@@ -194,6 +204,10 @@ export class GameWorld extends Scene {
             this.player.update(delta);
             this.handleLeftMouseButton();
             this.handleRightMouseButton();
+            this.handleTouchMovement();
+            if (this.touchAttackQueued) {
+                this.handleTouchAttack();
+            }
             this.cameraManager?.update();
             this.handleMapObjectCollisions();
         }
@@ -221,6 +235,11 @@ export class GameWorld extends Scene {
         }
         this.inputManager?.destroy();
         this.inputManager = undefined;
+        this.touchMove = { active: false, dx: 0, dy: 0 };
+        this.touchAttackQueued = false;
+        this.touchMoveLogged = false;
+        EventBus.off(IN_UI_TOUCH_MOVE, this.boundTouchMoveHandler);
+        EventBus.off(IN_UI_TOUCH_ATTACK, this.boundTouchAttackHandler);
         if (this.updateInterval) {
             clearInterval(this.updateInterval);
             this.updateInterval = undefined;
@@ -316,6 +335,7 @@ export class GameWorld extends Scene {
             mapToCleanup.destroyAllHighlights();
             mapToCleanup.destroyMapTiles(this);
             mapToCleanup.destroyMapObjects();
+            mapToCleanup.destroyObjectAtlas(this);
         }
         this.mapManager = undefined;
     }
@@ -364,6 +384,12 @@ export class GameWorld extends Scene {
         this.displayedMap = this.mapManager!.getCurrentMap();
         this.mapManager!.startMinimapCapture((map) => {
             map.renderMapObjects(this, true); // Third pass (with trees)
+
+            // Mobile: the tilemap and object atlas are built; drop the large tile pack textures now.
+            if (isLowMemoryProfile()) {
+                map.releaseTilePackTextures(this);
+                clearTilePackCache(this);
+            }
 
             this.setupMap(map);
 
@@ -1125,7 +1151,19 @@ export class GameWorld extends Scene {
         EventBus.on(IN_UI_TOGGLE_RENDER_MAP_TILES, (enabled: boolean) => {
             const currentMap = this.getCurrentMap();
             if (enabled) {
-                currentMap.renderMapTiles(this);
+                if (isLowMemoryProfile()) {
+                    // Tile pack textures were released after the initial build; re-fetch if needed.
+                    void ensureMapTilePacksLoaded(this, currentMap)
+                        .then(() => {
+                            if (!this.sys.isActive()) {
+                                return;
+                            }
+                            currentMap.renderMapTiles(this);
+                        })
+                        .catch((error) => console.warn('[GameWorld] Failed to reload tile packs:', error));
+                } else {
+                    currentMap.renderMapTiles(this);
+                }
             } else {
                 currentMap.destroyMapTiles(this);
             }
@@ -1252,6 +1290,123 @@ export class GameWorld extends Scene {
             }
         });
         this.inputManager.setup();
+    }
+
+    private boundTouchMoveHandler = (payload: { active?: boolean; dx?: number; dy?: number }): void => {
+        if (!this.loadingMap && this.player && this.touchMove.active && !payload?.active) {
+            // Joystick released: stop walking if the movement came from touch.
+            if (!this.player.isAttacking() && !this.player.isInBowStance() && !this.player.isCasting()) {
+                this.player.cancelMovement();
+            }
+        }
+        this.touchMove = {
+            active: !!payload?.active,
+            dx: Number.isFinite(payload?.dx) ? (payload!.dx as number) : 0,
+            dy: Number.isFinite(payload?.dy) ? (payload!.dy as number) : 0,
+        };
+        if (!this.touchMove.active) {
+            this.touchMoveLogged = false;
+        }
+    };
+
+    private boundTouchAttackHandler = (): void => {
+        this.touchAttackQueued = true;
+    };
+
+    private setupTouchControlListeners(): void {
+        EventBus.on(IN_UI_TOUCH_MOVE, this.boundTouchMoveHandler);
+        EventBus.on(IN_UI_TOUCH_ATTACK, this.boundTouchAttackHandler);
+    }
+
+    /**
+     * Moves the player continuously in the joystick direction, emulating holding the left mouse
+     * button toward the cursor (throttled at the same 100ms movement command rate).
+     */
+    private handleTouchMovement(): void {
+        const inputManager = this.inputManager;
+        if (!this.touchMove.active || this.loadingMap || !this.player || !inputManager || !this.cameras?.main) {
+            return;
+        }
+        const { dx, dy } = this.touchMove;
+        const magnitude = Math.hypot(dx, dy);
+        if (magnitude < 0.18) {
+            return;
+        }
+        if (this.player.isCasting() || this.player.hasPendingSpell() || this.castManager?.getPendingEffectKey()) {
+            return;
+        }
+        if (!inputManager.canAcceptMovementCommand()) {
+            return;
+        }
+
+        const map = this.getCurrentMap();
+        const lookAheadCells = 4;
+        const playerWorldX = this.player.getWorldX();
+        const playerWorldY = this.player.getWorldY();
+        const commandedDestX = Math.max(0, Math.min(map.sizeX - 1, Math.round(playerWorldX + dx * lookAheadCells)));
+        const commandedDestY = Math.max(0, Math.min(map.sizeY - 1, Math.round(playerWorldY + dy * lookAheadCells)));
+        if (commandedDestX === playerWorldX && commandedDestY === playerWorldY) {
+            return;
+        }
+
+        const worldPixelX = convertWorldPosToPixelPos(commandedDestX) + 16;
+        const worldPixelY = convertWorldPosToPixelPos(commandedDestY) + 16;
+        this.player.setDestination(
+            commandedDestX,
+            commandedDestY,
+            true,
+            this.player.getAnimatedPixelX(),
+            this.player.getAnimatedPixelY(),
+            worldPixelX,
+            worldPixelY
+        );
+        inputManager.recordMovementCommand();
+        if (!this.touchMoveLogged) {
+            this.touchMoveLogged = true;
+            console.log(`[GameWorld] Touch movement started: (${playerWorldX}, ${playerWorldY}) -> (${commandedDestX}, ${commandedDestY})`);
+        }
+    }
+
+    /** On-screen attack button: attacks the nearest living monster (walking into range when needed). */
+    private handleTouchAttack(): void {
+        this.touchAttackQueued = false;
+        if (this.loadingMap || !this.player) {
+            return;
+        }
+        if (this.player.isCasting()) {
+            return;
+        }
+
+        let nearest: Monster | undefined;
+        let nearestDistance = Infinity;
+        for (const monster of this.monsters) {
+            if (monster.getIsDead()) {
+                continue;
+            }
+            const distance = getDistance(
+                this.player.getWorldX(),
+                this.player.getWorldY(),
+                monster.getWorldX(),
+                monster.getWorldY()
+            );
+            if (distance < nearestDistance) {
+                nearestDistance = distance;
+                nearest = monster;
+            }
+        }
+
+        if (!nearest || nearestDistance > 14) {
+            console.log('[GameWorld] Touch attack: no target in range');
+            return;
+        }
+
+        this.player.attack(nearest);
+        if (!this.player.isAttacking() && !this.player.isInBowStance()) {
+            if (nearestDistance > this.player.getAttackRange()) {
+                this.player.setDestination(nearest.getWorldX(), nearest.getWorldY(), false);
+            }
+        }
+        console.log(`[GameWorld] Touch attack: target at (${nearest.getWorldX()}, ${nearest.getWorldY()}), distance ${nearestDistance}`);
     }
 
     private setupCameraStatsUpdateInterval(): void {

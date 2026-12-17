@@ -2,9 +2,12 @@ import Phaser from 'phaser';
 import type { Scene } from 'phaser';
 import { DEPTH_MULTIPLIER } from '../../Config';
 import { convertPixelPosToWorldPos } from '../../utils/CoordinateUtils';
-import { GameAsset } from '../objects/GameAsset';
+import { GameAsset, type MapObjectAtlasMap } from '../objects/GameAsset';
 import { isTreeSpriteIndex } from '../../utils/SpriteUtils';
 import { SpatialGrid } from '../../utils/SpatialGrid';
+import type { PivotData, PivotFrame } from '../../Types';
+import { MAP_OBJECT_ATLAS_MAP_KEY } from '../../constants/RegistryKeys';
+import { getTextureSizeLimit, isLowMemoryProfile, MOBILE_MAP_ATLAS_PAGE_SIZE } from '../../utils/DeviceProfile';
 
 export const TILE_SIZE = 32; // Each tile is 32x32 pixels
 /**
@@ -141,6 +144,12 @@ export class HBMap {
 
     /** The GameAsset instances created by renderMapObjects */
     private mapObjects: GameAsset[] = [];
+
+    /** Whether the compact mobile map-object atlas has been built for this map */
+    private objectAtlasBuilt = false;
+
+    /** Atlas page texture keys created for this map (removed on map cleanup) */
+    private objectAtlasTextureKeys: string[] = [];
 
     /**
      * Creates a new HBMap instance.
@@ -556,6 +565,15 @@ export class HBMap {
             throw new Error('Map must be loaded before rendering objects');
         }
 
+        // On low-memory devices pack only the map object frames actually used into small atlas pages
+        // so the multi-hundred-MB tile pack textures can be released after the map is built.
+        if (isLowMemoryProfile()) {
+            this.buildMapObjectAtlas(scene);
+        }
+        const atlasMap = isLowMemoryProfile()
+            ? (scene.registry.get(MAP_OBJECT_ATLAS_MAP_KEY) as MapObjectAtlasMap | undefined)
+            : undefined;
+
         // Clear spatial grid on first call (when mapObjects is empty)
         // This ensures we start fresh when rendering a new set of objects
         if (this.mapObjects.length === 0) {
@@ -597,13 +615,21 @@ export class HBMap {
                 const worldY = y * TILE_SIZE;
 
                 try {
+                    const atlasEntry = atlasMap?.get(`${tile.objectSprite}-${tile.objectSpriteFrame}`);
+                    if (atlasMap && !atlasEntry) {
+                        // Frame was not packable (invalid/zero-size source frame) and tile pack textures
+                        // are about to be released; skip it instead of holding a destroyed texture.
+                        continue;
+                    }
                     // Create GameAsset for this object using legacy map object format
                     const gameAsset = new GameAsset(scene, {
                         x: worldX,
                         y: worldY,
                         spriteName: `map-tile-${tile.objectSprite}`,
                         mapObject: true, // Use legacy index-based texture lookup
-                        frameIndex: tile.objectSpriteFrame
+                        frameIndex: tile.objectSpriteFrame,
+                        atlasTextureKey: atlasEntry?.textureKey,
+                        atlasFrameIndex: atlasEntry?.frameIndex
                     });
 
                     // Set depth based on world position Y (tile Y coordinate * DEPTH_MULTIPLIER)
@@ -1171,6 +1197,225 @@ export class HBMap {
 
         this.hoverCellWorldX = gridX;
         this.hoverCellWorldY = gridY;
+    }
+
+    /**
+     * Low-memory (mobile) optimization: packs every map object frame referenced by this map
+     * (including tree shadows) into compact atlas texture pages and registers pivot data.
+     */
+    public buildMapObjectAtlas(scene: Phaser.Scene): void {
+        if (this.objectAtlasBuilt) {
+            return;
+        }
+        this.objectAtlasBuilt = true;
+
+        const atlasMap: MapObjectAtlasMap = new Map();
+        const skippedSprites = new Set([6, 7, 9, 24]);
+        const pairs: Array<{ sprite: number; frameIndex: number; key: string }> = [];
+        const seenPairs = new Set<string>();
+        const addPair = (sprite: number, frameIndex: number) => {
+            const key = `${sprite}-${frameIndex}`;
+            if (seenPairs.has(key)) {
+                return;
+            }
+            seenPairs.add(key);
+            pairs.push({ sprite, frameIndex, key });
+        };
+
+        for (let y = 0; y < this.sizeY; y++) {
+            for (let x = 0; x < this.sizeX; x++) {
+                const tile = this.tiles[y][x];
+                if (tile.objectSprite <= 0 || skippedSprites.has(tile.objectSprite)) {
+                    continue;
+                }
+                addPair(tile.objectSprite, tile.objectSpriteFrame);
+                if (isTreeSpriteIndex(tile.objectSprite)) {
+                    addPair(tile.objectSprite + 50, tile.objectSpriteFrame);
+                }
+            }
+        }
+
+        if (pairs.length === 0) {
+            scene.registry.set(MAP_OBJECT_ATLAS_MAP_KEY, atlasMap);
+            return;
+        }
+
+        type AtlasEntry = {
+            key: string;
+            source: CanvasImageSource;
+            sx: number;
+            sy: number;
+            w: number;
+            h: number;
+            pivot: PivotFrame;
+        };
+
+        const entries: AtlasEntry[] = [];
+        for (const pair of pairs) {
+            const textureKey = `map-tile-${pair.sprite}`;
+            if (!scene.textures.exists(textureKey)) {
+                console.warn(`[HBMap] Atlas build: missing tile texture ${textureKey}`);
+                continue;
+            }
+            const texture = scene.textures.get(textureKey);
+            const frameKey = String(pair.frameIndex);
+            if (!texture.has(frameKey)) {
+                console.warn(`[HBMap] Atlas build: ${textureKey} has no frame ${frameKey}`);
+                continue;
+            }
+            const frame = texture.get(frameKey);
+            const source = texture.source?.[0]?.source as CanvasImageSource | undefined;
+            if (!source || frame.cutWidth <= 0 || frame.cutHeight <= 0) {
+                continue;
+            }
+            const pivotData = scene.registry.get(`pivots-${textureKey}`) as PivotData | undefined;
+            const pivot = pivotData?.spriteSheetPivots?.[0]?.[pair.frameIndex] ?? {
+                pivotX: 0,
+                pivotY: 0,
+                width: frame.cutWidth,
+                height: frame.cutHeight,
+            };
+            entries.push({
+                key: pair.key,
+                source,
+                sx: frame.cutX,
+                sy: frame.cutY,
+                w: frame.cutWidth,
+                h: frame.cutHeight,
+                pivot,
+            });
+        }
+
+        if (entries.length === 0) {
+            scene.registry.set(MAP_OBJECT_ATLAS_MAP_KEY, atlasMap);
+            return;
+        }
+
+        // Shelf packing: tallest frames first, pages capped to pageSize x pageSize.
+        const pageSize = Math.min(MOBILE_MAP_ATLAS_PAGE_SIZE, getTextureSizeLimit());
+        entries.sort((a, b) => (b.h - a.h) || (b.w - a.w));
+
+        type PagePlacement = { entry: AtlasEntry; x: number; y: number };
+        type AtlasPage = { width: number; height: number; placements: PagePlacement[] };
+        const pages: AtlasPage[] = [];
+        let page: AtlasPage = { width: 0, height: 0, placements: [] };
+        pages.push(page);
+        let cursorX = 0;
+        let cursorY = 0;
+        let rowHeight = 0;
+
+        for (const entry of entries) {
+            if (entry.w > pageSize || entry.h > pageSize) {
+                console.warn(`[HBMap] Atlas build: frame ${entry.key} (${entry.w}x${entry.h}) exceeds atlas page size ${pageSize}; skipped`);
+                continue;
+            }
+            if (cursorX > 0 && cursorX + entry.w > pageSize) {
+                cursorX = 0;
+                cursorY += rowHeight;
+                rowHeight = 0;
+            }
+            if (cursorY + entry.h > pageSize) {
+                page = { width: 0, height: 0, placements: [] };
+                pages.push(page);
+                cursorX = 0;
+                cursorY = 0;
+                rowHeight = 0;
+            }
+            page.placements.push({ entry, x: cursorX, y: cursorY });
+            cursorX += entry.w;
+            rowHeight = Math.max(rowHeight, entry.h);
+            page.width = Math.max(page.width, cursorX);
+            page.height = Math.max(page.height, cursorY + rowHeight);
+        }
+
+        const usedPages = pages.filter((p) => p.placements.length > 0);
+        usedPages.forEach((atlasPage, pageIndex) => {
+            const atlasKey = `map-atlas-${this.fileName}-${pageIndex}`;
+            const width = Math.max(1, Math.min(pageSize, atlasPage.width));
+            const height = Math.max(1, Math.min(pageSize, atlasPage.height));
+            const atlasTexture = scene.textures.createCanvas(atlasKey, width, height);
+            if (!atlasTexture) {
+                console.warn(`[HBMap] Atlas build: failed to create canvas texture ${atlasKey}`);
+                return;
+            }
+            const atlasCanvas = atlasTexture.getSourceImage() as HTMLCanvasElement;
+            const ctx = atlasCanvas.getContext('2d');
+            if (!ctx) {
+                return;
+            }
+            ctx.imageSmoothingEnabled = false;
+            const pivots: PivotFrame[] = [];
+            atlasPage.placements.forEach((placement, localIndex) => {
+                const e = placement.entry;
+                try {
+                    ctx.drawImage(e.source, e.sx, e.sy, e.w, e.h, placement.x, placement.y, e.w, e.h);
+                } catch (error) {
+                    console.warn(`[HBMap] Atlas draw failed for frame ${e.key}:`, error);
+                    return;
+                }
+                atlasTexture.add(String(localIndex), 0, placement.x, placement.y, e.w, e.h);
+                pivots[localIndex] = e.pivot;
+                atlasMap.set(e.key, { textureKey: atlasKey, frameIndex: localIndex });
+            });
+            atlasTexture.refresh();
+            scene.registry.set(`pivots-${atlasKey}`, { spriteSheetPivots: [pivots] });
+            this.objectAtlasTextureKeys.push(atlasKey);
+        });
+
+        scene.registry.set(MAP_OBJECT_ATLAS_MAP_KEY, atlasMap);
+        const totalPixels = usedPages.reduce((sum, p) => sum + p.width * p.height, 0);
+        console.log(
+            `[HBMap] Built mobile map-object atlas for ${this.fileName}: ${entries.length} frames in ` +
+            `${usedPages.length} page(s), ${(totalPixels * 4 / (1024 * 1024)).toFixed(1)} MB RGBA`
+        );
+    }
+
+    /**
+     * Low-memory (mobile) cleanup: removes the per-map tile pack textures after the tilemap and
+     * map objects have been built from the compact tileset/atlas, freeing hundreds of MB on iOS.
+     */
+    public releaseTilePackTextures(scene: Phaser.Scene): void {
+        if (!this.objectAtlasBuilt) {
+            return;
+        }
+        const tileTextureKeys = scene.textures.getTextureKeys().filter((key) => key.startsWith('map-tile-'));
+        // Safety check: report any display-list sprite still bound to a tile pack texture.
+        const stillReferencing: string[] = [];
+        for (const child of scene.children.list) {
+            const maybeSprite = child as unknown as { texture?: { key?: string }; name?: string; type?: string };
+            const key = maybeSprite?.texture?.key;
+            if (typeof key === 'string' && key.startsWith('map-tile-')) {
+                stillReferencing.push(`${maybeSprite.type}:${key}`);
+            }
+        }
+        if (stillReferencing.length > 0) {
+            console.warn(`[HBMap] ${stillReferencing.length} display objects still reference tile pack textures:`, stillReferencing.slice(0, 12));
+        }
+        for (const key of tileTextureKeys) {
+            try {
+                scene.textures.remove(key);
+            } catch (error) {
+                console.warn(`[HBMap] Failed to release tile texture ${key}:`, error);
+            }
+        }
+        console.log(`[HBMap] Released ${tileTextureKeys.length} tile pack textures for ${this.fileName} (mobile atlas active)`);
+    }
+
+    /** Removes the mobile map-object atlas textures from the texture cache. */
+    public destroyObjectAtlas(scene: Phaser.Scene): void {
+        for (const key of this.objectAtlasTextureKeys) {
+            try {
+                if (scene.textures.exists(key)) {
+                    scene.textures.remove(key);
+                }
+                scene.registry.remove(`pivots-${key}`);
+            } catch (error) {
+                console.warn(`[HBMap] Failed to remove atlas texture ${key}:`, error);
+            }
+        }
+        this.objectAtlasTextureKeys = [];
+        this.objectAtlasBuilt = false;
+        scene.registry.remove(MAP_OBJECT_ATLAS_MAP_KEY);
     }
 
     /**

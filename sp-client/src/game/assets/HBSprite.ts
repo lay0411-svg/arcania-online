@@ -5,6 +5,7 @@ import { OUT_SPRITE_FRAME_EXTRACTED } from '../../constants/EventNames';
 import { getBinaryBuffer, setPivotDataByTextureKey, setPivotDataBySpriteName } from '../../utils/RegistryUtils';
 import { ITEMS, getItemSheetIndex, getItemSpriteIndex, getTintInventoryEffectColor } from '../../constants/Items';
 import { Gender } from '../../Types';
+import { getTextureSizeLimit } from '../../utils/DeviceProfile';
 
 /** Sprite category for loading/rendering (human, tiles, monster, item packs, etc.). */
 export enum SpriteType {
@@ -169,29 +170,65 @@ export class HBSpriteSheet {
 
         let texture: Phaser.Textures.Texture;
 
-        if (useCanvasTexture) {
-            this.canvas = document.createElement('canvas');
-            this.canvas.width = spriteSheetImage.width;
-            this.canvas.height = spriteSheetImage.height;
-            const ctx = this.canvas.getContext('2d', { alpha: true });
+        // iOS WebGL may only support textures up to 4096px. Oversized sprite sheets would fail
+        // upload (or crash the tab), so downscale the sheet to fit the device texture limit and
+        // map frame rectangles into the scaled texture.
+        const textureLimit = getTextureSizeLimit();
+        let textureScale = 1;
+        if (spriteSheetImage.width > textureLimit || spriteSheetImage.height > textureLimit) {
+            textureScale = Math.min(textureLimit / spriteSheetImage.width, textureLimit / spriteSheetImage.height);
+            console.warn(
+                `[HBSprite] Sprite sheet ${this.textureKey} is ${spriteSheetImage.width}x${spriteSheetImage.height}, ` +
+                `exceeds texture limit ${textureLimit}px. Downscaling by ${textureScale.toFixed(3)}.`
+            );
+        }
 
-            if (!ctx) {
-                throw new Error('Failed to get canvas context for texture creation');
+        let scaledCanvas: HTMLCanvasElement | undefined;
+        let textureWidth = spriteSheetImage.width;
+        let textureHeight = spriteSheetImage.height;
+        if (textureScale < 1) {
+            textureWidth = Math.max(1, Math.floor(spriteSheetImage.width * textureScale));
+            textureHeight = Math.max(1, Math.floor(spriteSheetImage.height * textureScale));
+            scaledCanvas = document.createElement('canvas');
+            scaledCanvas.width = textureWidth;
+            scaledCanvas.height = textureHeight;
+            const scaledCtx = scaledCanvas.getContext('2d', { alpha: true });
+            if (!scaledCtx) {
+                throw new Error('Failed to get canvas context for texture downscale');
             }
+            scaledCtx.imageSmoothingEnabled = true;
+            scaledCtx.imageSmoothingQuality = 'high';
+            scaledCtx.drawImage(spriteSheetImage.source, 0, 0, textureWidth, textureHeight);
+        }
 
-            ctx.imageSmoothingEnabled = false;
-            ctx.drawImage(spriteSheetImage.source, 0, 0);
+        if (useCanvasTexture) {
+            if (scaledCanvas) {
+                this.canvas = scaledCanvas;
+            } else {
+                this.canvas = document.createElement('canvas');
+                this.canvas.width = spriteSheetImage.width;
+                this.canvas.height = spriteSheetImage.height;
+                const ctx = this.canvas.getContext('2d', { alpha: true });
+
+                if (!ctx) {
+                    throw new Error('Failed to get canvas context for texture creation');
+                }
+
+                ctx.imageSmoothingEnabled = false;
+                ctx.drawImage(spriteSheetImage.source, 0, 0);
+            }
             scene.textures.addCanvas(this.textureKey, this.canvas);
             texture = scene.textures.get(this.textureKey);
         } else {
             const textureManager = scene.textures as Phaser.Textures.TextureManager & {
-                create: (key: string, source: ImageBitmap, width?: number, height?: number) => Phaser.Textures.Texture | null;
+                create: (key: string, source: CanvasImageSource, width?: number, height?: number) => Phaser.Textures.Texture | null;
             };
+            const textureSource = (scaledCanvas ?? spriteSheetImage.source) as CanvasImageSource;
             const createdTexture = textureManager.create(
                 this.textureKey,
-                spriteSheetImage.source as ImageBitmap,
-                spriteSheetImage.width,
-                spriteSheetImage.height
+                textureSource,
+                textureWidth,
+                textureHeight
             );
             texture = createdTexture ?? scene.textures.get(this.textureKey);
         }
@@ -202,9 +239,17 @@ export class HBSpriteSheet {
             source.scaleMode = 0; // Phaser.ScaleModes.NEAREST
         }
 
-        // Add frames to the texture by slicing the sprite sheet
+        // Add frames to the texture by slicing the sprite sheet (coordinates scaled if downscaled)
         frames.forEach((sprite, frameIndex) => {
-            texture.add(String(frameIndex), 0, sprite.x, sprite.y, sprite.width, sprite.height);
+            if (textureScale < 1) {
+                const left = Math.round(sprite.x * textureScale);
+                const top = Math.round(sprite.y * textureScale);
+                const right = Math.round((sprite.x + sprite.width) * textureScale);
+                const bottom = Math.round((sprite.y + sprite.height) * textureScale);
+                texture.add(String(frameIndex), 0, left, top, Math.max(1, right - left), Math.max(1, bottom - top));
+            } else {
+                texture.add(String(frameIndex), 0, sprite.x, sprite.y, sprite.width, sprite.height);
+            }
         });
 
         if (exportFramesAsDataUrls && !this.canvas) {

@@ -18,6 +18,20 @@ import { getPivotData, isDebugModeEnabled } from '../../utils/RegistryUtils';
 import { isTreeSpriteIndex } from '../../utils/SpriteUtils';
 import { IN_DEBUG_MODE_CHANGE, OUT_UI_HOVER_SPRITE_FRAME_DEBUG } from '../../constants/EventNames';
 import { ItemEffect, type Effect } from '../../constants/Items';
+import { MAP_OBJECT_ATLAS_MAP_KEY } from '../../constants/RegistryKeys';
+
+/** Maps "spriteIndex-frameIndex" to the compact atlas texture/frame created on mobile. */
+export type MapObjectAtlasEntry = { textureKey: string; frameIndex: number };
+export type MapObjectAtlasMap = Map<string, MapObjectAtlasEntry>;
+
+/** Returns the atlas entry for a map-tile object pair, if an atlas is active. */
+export function getMapObjectAtlasEntry(scene: Scene, spriteIndex: number, frameIndex: number | undefined): MapObjectAtlasEntry | undefined {
+    if (frameIndex === undefined) {
+        return undefined;
+    }
+    const atlasMap = scene.registry.get(MAP_OBJECT_ATLAS_MAP_KEY) as MapObjectAtlasMap | undefined;
+    return atlasMap?.get(`${spriteIndex}-${frameIndex}`);
+}
 
 /**
  * Animation type enumeration for different animation behaviors.
@@ -95,6 +109,11 @@ export type GameAssetConfig = {
 
     /** When true, use invisible placeholder until equipped item `.spr` is lazy-loaded. */
     pendingLazyPlayerItemAppearance?: boolean;
+
+    /** For map objects packed into the mobile atlas: atlas texture key to use instead of `map-tile-N`. */
+    atlasTextureKey?: string;
+    /** For map objects packed into the mobile atlas: frame index inside `atlasTextureKey`. */
+    atlasFrameIndex?: number;
 };
 
 /**
@@ -248,10 +267,12 @@ export class GameAsset {
 
         const usePendingItemPlaceholder = config.pendingLazyPlayerItemAppearance === true;
 
+        const effectiveFrameIndex = config.atlasFrameIndex ?? config.frameIndex;
+
         if (config.mapObject) {
-            // Legacy index-based lookup for map objects
-            textureKey = config.spriteName;
-            animationKey = config.spriteName;
+            // Legacy index-based lookup for map objects (or compact atlas on low-memory devices)
+            textureKey = config.atlasTextureKey ?? config.spriteName;
+            animationKey = textureKey;
         } else if (usePendingItemPlaceholder) {
             textureKey = PLAYER_ITEM_APPEARANCE_PENDING_TEXTURE;
             animationKey = textureKey;
@@ -272,8 +293,8 @@ export class GameAsset {
         // Check if frame index exists in texture (if frameIndex is specified)
         if (!usePendingItemPlaceholder && config.frameIndex !== undefined) {
             const texture = scene.textures.get(textureKey);
-            if (!texture.has(String(config.frameIndex))) {
-                throw new Error(`Frame index ${config.frameIndex} does not exist in texture "${textureKey}"`);
+            if (!texture.has(String(effectiveFrameIndex))) {
+                throw new Error(`Frame index ${effectiveFrameIndex} does not exist in texture "${textureKey}"`);
             }
         }
 
@@ -314,10 +335,11 @@ export class GameAsset {
 
         // Create sprite at given coordinates
         if (config.frameIndex !== undefined) {
-            this.sprite = scene.add.sprite(config.x, config.y, textureKey, config.frameIndex);
-            this.applyPivotOffset(config.frameIndex);
+            const frameIndexToUse = (config.atlasFrameIndex ?? config.frameIndex) as number;
+            this.sprite = scene.add.sprite(config.x, config.y, textureKey, frameIndexToUse);
+            this.applyPivotOffset(frameIndexToUse);
             this.isNonAnimated = true;
-            this.fixedFrameIndex = config.frameIndex;
+            this.fixedFrameIndex = frameIndexToUse;
         } else {
             this.sprite = scene.add.sprite(config.x, config.y, textureKey);
         }
@@ -674,6 +696,15 @@ export class GameAsset {
         const shadowY = config.y + 16;
 
         try {
+            // If a compact map-object atlas is active, use the shadow frame packed there.
+            const atlasActive = this.scene.registry.get(MAP_OBJECT_ATLAS_MAP_KEY) !== undefined;
+            const shadowAtlasEntry = getMapObjectAtlasEntry(this.scene, shadowSpriteIndex, config.frameIndex);
+            if (atlasActive && !shadowAtlasEntry) {
+                // Tile pack textures are released when the atlas is active; skip unpackable shadow frames.
+                this.treeShadowAsset = undefined;
+                return;
+            }
+
             // Create tree shadow GameAsset before the tree
             this.treeShadowAsset = new GameAsset(this.scene, {
                 x: shadowX,
@@ -681,6 +712,8 @@ export class GameAsset {
                 spriteName: `map-tile-${shadowSpriteIndex}`,
                 mapObject: true,
                 frameIndex: config.frameIndex, // Use same frame as tree
+                atlasTextureKey: shadowAtlasEntry?.textureKey,
+                atlasFrameIndex: shadowAtlasEntry?.frameIndex,
                 alpha: 0.5 // Set transparency to match player shadows (50% opacity)
             });
 
@@ -702,6 +735,14 @@ export class GameAsset {
         if (SPRITES_WITH_SHADOWS.includes(this.spriteName)) {
             // Map objects should have static shadows (no animation, no frame rate)
             const isMapObject = config.mapObject ?? false;
+            const atlasActive = this.scene.registry.get(MAP_OBJECT_ATLAS_MAP_KEY) !== undefined;
+            const shadowSpriteIndexMatch = this.spriteName.match(/^map-tile-(\d+)$/);
+            const shadowAtlasEntry = isMapObject && shadowSpriteIndexMatch
+                ? getMapObjectAtlasEntry(this.scene, parseInt(shadowSpriteIndexMatch[1], 10), config.frameIndex)
+                : undefined;
+            if (isMapObject && atlasActive && !shadowAtlasEntry) {
+                return;
+            }
 
             this.shadowManager = new ShadowManager({
                 scene: this.scene,
@@ -713,7 +754,9 @@ export class GameAsset {
                 frameRate: isMapObject ? undefined : (config.frameRate ?? 10),
                 mapObject: isMapObject,
                 // Use the same frameIndex as the GameAsset for map objects (if specified)
-                frameIndex: isMapObject ? config.frameIndex : undefined,
+                // For atlas-backed shadows, pivot data is indexed by the atlas frame index.
+                frameIndex: isMapObject ? (shadowAtlasEntry ? shadowAtlasEntry.frameIndex : config.frameIndex) : undefined,
+                atlasTextureKey: shadowAtlasEntry?.textureKey,
             });
 
             // Update shadow position and depth initially

@@ -9,3 +9,5 @@ export const LOADING_BG_KEY = 'loading-bg-key';
 export const LOGIN_SCREEN_BG_KEY = 'login-screen-bg-key';
 export const ITEM_PACK_SPRITE_SHEETS_KEY = 'item-pack-sprite-sheets';
 export const ITEM_PACK_EMITTED_TINT_KEYS_KEY = 'item-pack-emitted-tint-keys';
+/** Registry key holding Map<string, { textureKey: string; frameIndex: number }> for the mobile map-object atlas. */
+export const MAP_OBJECT_ATLAS_MAP_KEY = 'map-object-atlas-map';

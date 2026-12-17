@@ -36,6 +36,9 @@ export type ShadowConfig = {
 
     /** Specific frame index to display for static shadows (for map objects) */
     frameIndex?: number;
+
+    /** Optional atlas texture key for map-object shadows packed into the mobile atlas */
+    atlasTextureKey?: string;
 };
 
 /**
@@ -79,6 +82,9 @@ export class ShadowManager {
     /** Specific frame index for static shadows (map objects) */
     private frameIndex?: number;
 
+    /** Optional atlas texture key for map-object shadows */
+    private atlasTextureKey?: string;
+
     /**
      * Creates a new ShadowManager instance.
      * 
@@ -95,6 +101,7 @@ export class ShadowManager {
         this.frameRate = config.frameRate ?? 10;
         this.mapObject = config.mapObject ?? false;
         this.frameIndex = config.frameIndex;
+        this.atlasTextureKey = config.atlasTextureKey;
 
         this.createShadow();
     }
@@ -109,9 +116,9 @@ export class ShadowManager {
         let shadowAnimationKey: string;
 
         if (this.mapObject) {
-            // Legacy index-based lookup for map objects
-            shadowTextureKey = this.shadowSpriteName;
-            shadowAnimationKey = this.shadowSpriteName;
+            // Legacy index-based lookup for map objects (or atlas on mobile)
+            shadowTextureKey = this.atlasTextureKey ?? this.shadowSpriteName;
+            shadowAnimationKey = shadowTextureKey;
         } else {
             // Standard sprite-sheet based lookup
             shadowTextureKey = `sprite-${this.shadowSpriteName}-${this.shadowSpriteSheetIndex}`;

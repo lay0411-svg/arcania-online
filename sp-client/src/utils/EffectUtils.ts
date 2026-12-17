@@ -5,6 +5,8 @@ import type { EffectConfig } from '../constants/Effects';
 import { convertWorldPosToPixelPos } from './CoordinateUtils';
 import type { SoundManager } from './SoundManager';
 import { TILE_SIZE } from '../game/assets/HBMap';
+import { isLowMemoryProfile } from './DeviceProfile';
+import { ensureEffectSpriteLoaded, isDeferredEffectSprite, isEffectSpriteReady } from './EffectAssets';
 
 /**
  * Builds the texture key for an effect config.
@@ -121,22 +123,38 @@ export function drawEffectAtPixelCoords(
         return undefined;
     }
 
-    const effect = new Effect(scene, {
-        config,
-        pixelX,
-        pixelY,
-        soundManager: options?.soundManager,
-        playerWorldX: options?.playerWorldX,
-        playerWorldY: options?.playerWorldY,
-        infiniteLoop: options?.infiniteLoop,
-        onDestroy: options?.onDestroy,
-        frameRate: options?.frameRate,
-        startAnimationFrame: options?.startAnimationFrame,
-        depthOffset: options?.depthOffset,
-        usePlayerDepthForDepth: options?.usePlayerDepthForDepth,
-    });
+    // Mobile low-memory profile defers large transient effect sprites; fetch on first use.
+    const textureKey = getTextureKeyFromEffectConfig(config);
+    const textureMissing = !scene.textures.exists(textureKey);
+    const deferredNotReady = isDeferredEffectSprite(config.sprite) && !isEffectSpriteReady(scene, config.sprite);
+    if (textureMissing || deferredNotReady) {
+        if (isLowMemoryProfile() && isDeferredEffectSprite(config.sprite)) {
+            void ensureEffectSpriteLoaded(scene, config.sprite);
+        }
+        return undefined;
+    }
 
-    return effect;
+    try {
+        const effect = new Effect(scene, {
+            config,
+            pixelX,
+            pixelY,
+            soundManager: options?.soundManager,
+            playerWorldX: options?.playerWorldX,
+            playerWorldY: options?.playerWorldY,
+            infiniteLoop: options?.infiniteLoop,
+            onDestroy: options?.onDestroy,
+            frameRate: options?.frameRate,
+            startAnimationFrame: options?.startAnimationFrame,
+            depthOffset: options?.depthOffset,
+            usePlayerDepthForDepth: options?.usePlayerDepthForDepth,
+        });
+
+        return effect;
+    } catch (error) {
+        console.warn(`[EffectUtils] Failed to create effect ${effectKey}:`, error);
+        return undefined;
+    }
 }
 
 /**

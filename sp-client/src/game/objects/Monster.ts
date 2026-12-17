@@ -402,17 +402,6 @@ export class Monster extends GameObject {
     }
     
     /**
-     * Gets the frame count for death animations.
-     * Uses state config if available, otherwise defaults to 8 frames.
-     * 
-     * @returns Number of frames in death animation
-     */
-    private getDeathFrameCount(): number {
-        const config = this.getStateAnimationConfig(MonsterState.Dead);
-        return config.animationFrames;
-    }
-    
-    /**
      * Gets the animation configuration for a specific state.
      * Returns configured values or defaults if not specified.
      * 
