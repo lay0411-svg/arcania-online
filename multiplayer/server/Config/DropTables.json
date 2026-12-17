@@ -1,0 +1,36 @@
+[
+  {
+    "id": "minion",
+    "entries": [
+      { "itemId": 36, "chance": 0.45, "minQuantity": 1, "maxQuantity": 2 },
+      { "itemId": 165, "chance": 0.18, "minQuantity": 1, "maxQuantity": 1 }
+    ]
+  },
+  {
+    "id": "veteran",
+    "entries": [
+      { "itemId": 36, "chance": 0.55, "minQuantity": 1, "maxQuantity": 3 },
+      { "itemId": 164, "chance": 0.22, "minQuantity": 1, "maxQuantity": 1 },
+      { "itemId": 165, "chance": 0.30, "minQuantity": 1, "maxQuantity": 2 },
+      { "itemId": 166, "chance": 0.10, "minQuantity": 1, "maxQuantity": 1 }
+    ]
+  },
+  {
+    "id": "elite",
+    "entries": [
+      { "itemId": 164, "chance": 0.45, "minQuantity": 1, "maxQuantity": 2 },
+      { "itemId": 307, "chance": 0.15, "minQuantity": 1, "maxQuantity": 1 },
+      { "itemId": 166, "chance": 0.35, "minQuantity": 1, "maxQuantity": 2 },
+      { "itemId": 308, "chance": 0.12, "minQuantity": 1, "maxQuantity": 1 }
+    ]
+  },
+  {
+    "id": "boss",
+    "entries": [
+      { "itemId": 307, "chance": 0.60, "minQuantity": 1, "maxQuantity": 2 },
+      { "itemId": 308, "chance": 0.55, "minQuantity": 1, "maxQuantity": 2 },
+      { "itemId": 164, "chance": 0.35, "minQuantity": 2, "maxQuantity": 3 },
+      { "itemId": 166, "chance": 0.35, "minQuantity": 2, "maxQuantity": 3 }
+    ]
+  }
+]

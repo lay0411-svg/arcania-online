@@ -344,8 +344,31 @@ public sealed class GroundStateTracker {
 
     public bool TryAddDroppedItem(InventoryItemState item, int posX, int posY, out GroundItemState? previousTopItem, out GroundItemState? addedItem) {
         ArgumentNullException.ThrowIfNull(item);
+        return TryAddDroppedItem(
+            GroundItemState.FromInventoryItem(item, posX, posY),
+            posX,
+            posY,
+            out previousTopItem,
+            out addedItem,
+            out _);
+    }
+
+    /// <summary>
+    /// Pushes one item instance onto the cell's bounded stack and reports what the visible top changed from and to.
+    /// </summary>
+    /// <param name="evictedItem">The oldest entry pushed out when the stack was already full; it is no longer tracked, so
+    /// callers must tell viewers to forget it. <see langword="null"/> when the stack had room.</param>
+    public bool TryAddDroppedItem(
+        GroundItemState item,
+        int posX,
+        int posY,
+        out GroundItemState? previousTopItem,
+        out GroundItemState? addedItem,
+        out GroundItemState? evictedItem) {
+        ArgumentNullException.ThrowIfNull(item);
         previousTopItem = null;
         addedItem = null;
+        evictedItem = null;
         if (!IsWithinBounds(posX, posY)) {
             return false;
         }
@@ -362,9 +385,14 @@ public sealed class GroundStateTracker {
             activeTopGroundItemsById.Remove(currentTopItem.ItemUid);
         }
 
-        addedItem = GroundItemState.FromInventoryItem(item, posX, posY);
-        stack.Add(addedItem, out _);
-        activeTopGroundItemsById[addedItem.ItemUid] = addedItem;
+        stack.Add(item, out var overwritten);
+        if (overwritten is not null) {
+            evictedItem = overwritten;
+            activeTopGroundItemsById.Remove(overwritten.ItemUid);
+        }
+
+        addedItem = item;
+        activeTopGroundItemsById[item.ItemUid] = item;
         EnsureCellTracked(index, posX, posY);
         return true;
     }
@@ -547,7 +575,8 @@ public sealed class GroundStateTracker {
         activeCellsByIndex[index] = null;
     }
 
-    private bool IsWithinBounds(int x, int y) {
+    /// <summary>True when the cell is inside this map's bounds; pickup requests are rejected outside them.</summary>
+    public bool IsWithinBounds(int x, int y) {
         return x >= 0 && x < sizeX && y >= 0 && y < sizeY;
     }
 

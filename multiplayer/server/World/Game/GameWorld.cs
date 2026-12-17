@@ -40,6 +40,10 @@ public struct GameWorldRef {
     public Scheduler Scheduler;
     /// <summary>Spell catalog for <see cref="Mmorpg.Network.InitialState"/> payloads (stable id order).</summary>
     public IReadOnlyDictionary<int, SpellConfig> SpellsById;
+    /// <summary>Chance source every monster drop roll goes through (Phase 2-3); injected so tests can pin the roll.</summary>
+    public IDropRandom DropRandom;
+    /// <summary>Bag capacity and ground-pickup rules enforced by the pickup path (Phase 2-3).</summary>
+    public InventoryConfig Inventory;
     /// <summary>Item catalog for <see cref="Mmorpg.Network.InitialState"/> <c>items_directory</c> (stable id order in the wire payload).</summary>
     public IReadOnlyDictionary<int, ItemConfig> ItemsById;
     /// <summary>NPC catalog for <see cref="Mmorpg.Network.InitialState"/> <c>npc_directory</c> (display names; client maps ids to sprites).</summary>
@@ -152,6 +156,9 @@ public sealed class GameWorld : IWorkerWorld {
     private readonly Dictionary<(int X, int Y), Mmorpg.Network.GroundStateCell> groundStatesEnteredByCellScratch = new();
     private readonly Dictionary<(int X, int Y), GroundStateCellRemoved> groundStatesLeftByCellScratch = new();
     private readonly Random monsterAiRandom = new();
+    /// <summary>Drop rows per catalog monster id, resolved once from <c>Monsters.json</c> and <c>DropTables.json</c>.</summary>
+    private readonly IReadOnlyDictionary<int, MonsterDropEntryConfig[]> monsterDrops;
+    private readonly IDropRandom dropRandom;
     private readonly int viewRadiusX;
     private readonly int viewRadiusY;
     private WorldWorker? worker;
@@ -202,7 +209,9 @@ public sealed class GameWorld : IWorkerWorld {
         IReadOnlyDictionary<int, NpcConfig> npcsById,
         IReadOnlyList<GameWorldDwellAreaConfig>? dwellAreas = null,
         IReadOnlyList<GameWorldTeleportSet>? teleportLocs = null,
-        IReadOnlyList<GameWorldNpcPlacementConfig>? initialNpcs = null) {
+        IReadOnlyList<GameWorldNpcPlacementConfig>? initialNpcs = null,
+        IReadOnlyDictionary<int, MonsterDropEntryConfig[]>? monsterDrops = null,
+        IDropRandom? dropRandom = null) {
         if (string.IsNullOrWhiteSpace(id)) {
             throw new ArgumentException("Game world id is required.", nameof(id));
         }
@@ -221,6 +230,8 @@ public sealed class GameWorld : IWorkerWorld {
         this.spellsById = spellsById;
         this.itemsById = itemsById;
         this.npcsById = npcsById;
+        this.monsterDrops = monsterDrops ?? new Dictionary<int, MonsterDropEntryConfig[]>();
+        this.dropRandom = dropRandom ?? SystemDropRandom.Shared;
         var incomingQueueSize = settings.GameWorld.IncomingMessagesQueueSize;
         var batchPerDispatch = settings.GameWorld.IncomingMessagesBatchSizePerDispatch;
 
@@ -263,6 +274,8 @@ public sealed class GameWorld : IWorkerWorld {
             World = this,
             OccupancyTracker = occupancyTracker,
             Settings = settings,
+            DropRandom = this.dropRandom,
+            Inventory = settings.ResolveInventory(),
             WorldId = id,
             Map = map,
             Music = music,
@@ -322,6 +335,17 @@ public sealed class GameWorld : IWorkerWorld {
 
     /// <summary>Snapshot over the NPCs currently placed on this map; exposed for diagnostics and tests.</summary>
     public IEnumerable<GameWorldNPC> EnumerateNpcs() => npcsByNpcId.Values.ToArray();
+
+    /// <summary>
+    /// Reads the visible (top-most) ground item on one cell; exposed for diagnostics, tests and admin tooling. The
+    /// returned state is the live entry, so callers must not retain it after the world advances.
+    /// </summary>
+    public bool TryGetGroundItemAtCell(int x, int y, out GroundItemState item) {
+        return groundStateTracker.TryGetTopGroundItemAtCell(x, y, out item);
+    }
+
+    /// <summary>True when the cell lies inside this world's map bounds.</summary>
+    public bool IsCellWithinBounds(int x, int y) => groundStateTracker.IsWithinBounds(x, y);
 
     /// <summary>Removes a corpse after decay (tile was freed when the monster died): drops spatial index, notifies viewers with <see cref="MonstersLeftRange"/>; dwell spawns schedule a respawn after <see cref="MonsterDefaultsConfig.RespawnTime"/> defaults or catalog <c>respawnTime</c>.</summary>
     public void RemoveMonster(GameWorldMonster monster) {
@@ -720,7 +744,7 @@ public sealed class GameWorld : IWorkerWorld {
                 HandlePlayerItemDropRequested(playerConnection, message.Message.PlayerItemDropRequested);
                 break;
             case ClientMessage.PayloadOneofCase.PlayerItemPickupRequested:
-                HandlePlayerItemPickupRequested(playerConnection);
+                HandlePlayerItemPickupRequested(playerConnection, message.Message.PlayerItemPickupRequested);
                 break;
             case ClientMessage.PayloadOneofCase.ChangePlayerAttackRangeRequest:
                 HandleChangePlayerAttackRange(playerConnection, message.Message.ChangePlayerAttackRangeRequest);
@@ -968,21 +992,86 @@ public sealed class GameWorld : IWorkerWorld {
         }
     }
 
-    /// <summary>Moves the current-cell top-most ground item into the player's bag and reveals the next stack entry if present.</summary>
-    /// <remarks>Ground removal and bag add are separate steps: they are not atomic and are not transactional. If a later step fails after an earlier one succeeded, the stack can be lost. Keep this in mind for any future changes here.</remarks>
-    private void HandlePlayerItemPickupRequested(GameWorldPlayer player) {
+    /// <summary>
+    /// Takes one ground item into the player's bag after validating the request on the server.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <b>Validation order</b>: alive → target cell in bounds → cell within <c>inventory.pickupRangeCells</c> → that cell
+    /// still holds a ground item → the requested instance id is still the top item there → the bag can take it. Only then
+    /// is anything removed from the ground, so every refusal leaves the item exactly where it was.
+    /// </para>
+    /// <para>
+    /// <b>One winner, no double pay.</b> The world runs this on one worker thread, and the take is a single
+    /// remove-then-add over the item's unique instance id: a second request in the same dispatch (or a replayed packet)
+    /// finds the stack without that id and is refused. If the bag add somehow fails after the removal, the item is put
+    /// back so a failed pickup can never delete loot.
+    /// </para>
+    /// </remarks>
+    private void HandlePlayerItemPickupRequested(GameWorldPlayer player, PlayerItemPickupRequested request) {
         if (player.IsDead) {
             return;
         }
 
-        if (!groundStateTracker.TryRemoveTopDroppedItem(player.PosX, player.PosY, out var removedItem, out var revealedTopItem) || removedItem is null) {
+        var targetX = request.HasX ? request.X : player.PosX;
+        var targetY = request.HasY ? request.Y : player.PosY;
+        if (!groundStateTracker.IsWithinBounds(targetX, targetY)) {
             return;
         }
-        if (!Inventory.TryAddGroundItemToBag(gameWorldRef, player, removedItem)) {
+
+        var capacity = gameWorldRef.Inventory;
+        var distance = Math.Max(Math.Abs(targetX - player.PosX), Math.Abs(targetY - player.PosY));
+        if (distance > capacity.PickupRangeCells) {
+            NetworkManager.SendToPlayer(player, NetworkManager.CreateSendMessage("That item is too far away to pick up."));
+            return;
+        }
+
+        if (!groundStateTracker.TryGetTopGroundItemAtCell(targetX, targetY, out var targetItem)) {
+            return;
+        }
+
+        // A request that names an instance no longer on the cell is a race or a replay: refuse it, pay nothing.
+        if (request.HasItemUid && request.ItemUid != 0 && targetItem.ItemUid != request.ItemUid) {
+            return;
+        }
+
+        var fitCheck = player.InventoryManager.CheckGroundItemPickup(
+            targetItem,
+            new InventoryCapacity(capacity.MaxBagSlots, capacity.MaxStackQuantity));
+        if (fitCheck != GroundItemPickupFit.Fits) {
+            NetworkManager.SendToPlayer(player, NetworkManager.CreateSendMessage(PickupRefusalMessage(fitCheck)));
+            return;
+        }
+
+        if (!groundStateTracker.TryRemoveTopDroppedItem(targetX, targetY, out var removedItem, out var revealedTopItem) ||
+            removedItem is null ||
+            removedItem.ItemUid != targetItem.ItemUid) {
+            return;
+        }
+
+        if (!Inventory.TryAddGroundItemToBag(gameWorldRef, player, removedItem, out var fit)) {
+            // Put it back: a failed add must never lose the item, and viewers were never told it left.
+            groundStateTracker.TryAddDroppedItem(
+                removedItem,
+                targetX,
+                targetY,
+                out _,
+                out _,
+                out _);
+            NetworkManager.SendToPlayer(player, NetworkManager.CreateSendMessage(PickupRefusalMessage(fit)));
             return;
         }
 
         GroundStateVisibility.BroadcastGroundItemTopStateChanged(gameWorldRef, removedItem, revealedTopItem);
+    }
+
+    /// <summary>Player-facing text for a refused pickup, so a full bag reads as a rule instead of a silent non-response.</summary>
+    private static string PickupRefusalMessage(GroundItemPickupFit fit) {
+        return fit switch {
+            GroundItemPickupFit.BagFull => "Your bag is full. Make room before picking that up.",
+            GroundItemPickupFit.StackLimit => "That stack is too large to carry at once.",
+            _ => "That item cannot be picked up.",
+        };
     }
 
     /// <summary>Authoritative bow stance (peace mode, ceremonial): valid grid direction; locks out other actions; fans out <see cref="Mmorpg.Network.PlayerBowStancePerformed"/> to nearby observers (excluding the actor).</summary>
@@ -1130,7 +1219,8 @@ public sealed class GameWorld : IWorkerWorld {
                     attackRecoveryMsOverride,
                     chaseMaxDistanceCellsOverride,
                     attackRangeCellsOverride,
-                    experienceOverride: 0)) {
+                    experienceOverride: 0,
+                    allowsDrops: false)) {
                 Console.WriteLine($"[GameWorld:{id}] Summon failed to place monster at ({spawnX},{spawnY}) for player '{player.PlayerId}'.");
                 break;
             }
@@ -1443,7 +1533,9 @@ public sealed class GameWorld : IWorkerWorld {
         int? chaseMaxDistanceCellsOverride = null,
         int? attackRangeCellsOverride = null,
         /// <summary>Overrides the catalog experience reward; GM summons pass 0 so a summoned monster never pays out.</summary>
-        int? experienceOverride = null) {
+        int? experienceOverride = null,
+        /// <summary>False for GM summons: the instance never rolls its drop table, even when a player lands the kill.</summary>
+        bool allowsDrops = true) {
         if (!occupancyTracker.IsFreeAndNotTeleportCell(spawnX, spawnY)) {
             return false;
         }
@@ -1499,7 +1591,9 @@ public sealed class GameWorld : IWorkerWorld {
             template.Id,
             initialFacingDirection,
             template.Spells ?? Array.Empty<MonsterSpellEntry>(),
-            experienceOverride ?? template.Exp ?? settings.MonsterDefaults.Exp);
+            experienceOverride ?? template.Exp ?? settings.MonsterDefaults.Exp,
+            monsterDrops.TryGetValue(template.Id, out var dropEntries) ? dropEntries : null,
+            allowsDrops);
         occupancyTracker.SetOccupied(spawnX, spawnY);
         monstersByMonsterId[monster.MonsterId] = monster;
         monsterSpatialGrid.Add(monster, spawnX, spawnY);

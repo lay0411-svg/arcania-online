@@ -55,11 +55,17 @@
     "hp": 100,
     "corpseDecayTime": 3000,
     "respawnTime": 3000,
-    "exp": 0
+    "exp": 0,
+    "dropRate": 1.0
   },
   "leveling": {
     "maxLevel": 50,
     "expRate": 1.0
+  },
+  "inventory": {
+    "maxBagSlots": 100,
+    "maxStackQuantity": 9999,
+    "pickupRangeCells": 1
   },
   "movementSpeedViolationsChecker": {
     "verbose": false,

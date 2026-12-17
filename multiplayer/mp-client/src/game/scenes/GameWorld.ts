@@ -298,6 +298,8 @@ export class GameWorld extends Scene {
     private displayedMap: HBMap | undefined = undefined;
     /** Ground items (dropped loot) - cleaned up in shutdown() */
     private groundItems: GroundItem[] = [];
+    /** Ground item the player clicked and is walking towards; taken once the walk ends on its cell. */
+    private pendingGroundItemPickup?: { itemUid: string; worldX: number; worldY: number };
     /** Active ground-effect visuals keyed by authoritative server id. */
     private groundEffectsById = new Map<string, FireInstance | PoisonCloudInstance | SpikeFieldInstance | IceStorm>();
     /** Weather manager - rain particles and sound */
@@ -1129,6 +1131,12 @@ export class GameWorld extends Scene {
                     }
                     return;
                 }
+                // Clicking a dropped item walks to it and takes it on arrival (the server re-checks the cell and instance).
+                const groundItem = getGroundItemUnderPointer(this.groundItems, pointer, this.cameras.main);
+                if (groundItem) {
+                    this.tryPickUpGroundItem(groundItem);
+                    return;
+                }
                 const camera = this.cameras.main;
                 const worldPixelX = pointer.x + camera.scrollX;
                 const worldPixelY = pointer.y + camera.scrollY;
@@ -1789,6 +1797,7 @@ export class GameWorld extends Scene {
 
                 this.player.update(delta);
                 this.handleLeftMouseButton();
+                this.tickPendingGroundItemPickup();
                 this.handleRightMouseButton();
                 this.cameraManager?.update();
                 this.handleMapObjectCollisions();
@@ -2397,6 +2406,62 @@ export class GameWorld extends Scene {
                 this.monsters.splice(monsterIndex, 1);
             }
         }
+    }
+
+    /**
+     * Starts a click-to-loot action: takes the item immediately when the player already stands on its cell, otherwise
+     * walks there and leaves a pending pickup that {@link tickPendingGroundItemPickup} finishes on arrival.
+     */
+    private tryPickUpGroundItem(groundItem: GroundItem): void {
+        if (!this.player) {
+            return;
+        }
+
+        if (this.player.getWorldX() === groundItem.worldX && this.player.getWorldY() === groundItem.worldY) {
+            this.pendingGroundItemPickup = undefined;
+            this.player.requestPickUp(groundItem.itemUid, { x: groundItem.worldX, y: groundItem.worldY });
+            return;
+        }
+
+        this.pendingGroundItemPickup = {
+            itemUid: groundItem.itemUid,
+            worldX: groundItem.worldX,
+            worldY: groundItem.worldY,
+        };
+        if (!this.player.isParalyzed()) {
+            this.player.setDestination(groundItem.worldX, groundItem.worldY, false);
+        }
+    }
+
+    /** Finishes a click-to-loot walk: once the player stands still within pickup reach of the item, ask to take it. */
+    private tickPendingGroundItemPickup(): void {
+        const pending = this.pendingGroundItemPickup;
+        if (!pending || !this.player) {
+            return;
+        }
+
+        if (!this.groundItems.some((groundItem) => groundItem.itemUid === pending.itemUid)) {
+            // Someone else took it (or the server removed it) while we walked: stop chasing it.
+            this.pendingGroundItemPickup = undefined;
+            return;
+        }
+
+        // The server allows pickup from the item's cell or one cell around it (`inventory.pickupRangeCells`), so a walk
+        // that stops next to the item (blocked cell, another player standing on it) still loots instead of stalling.
+        const distance = Math.max(
+            Math.abs(this.player.getWorldX() - pending.worldX),
+            Math.abs(this.player.getWorldY() - pending.worldY),
+        );
+        if (distance > 1) {
+            return;
+        }
+
+        if (this.player.isMoving()) {
+            return;
+        }
+
+        this.pendingGroundItemPickup = undefined;
+        this.player.requestPickUp(pending.itemUid, { x: pending.worldX, y: pending.worldY });
     }
 
     private handleGroundStatesEnteredRange(states: GroundStateCellEventData[]): void {
@@ -3306,6 +3371,7 @@ export class GameWorld extends Scene {
                 groundItem.destroy();
             }
             this.groundItems = [];
+            this.pendingGroundItemPickup = undefined;
             for (const groundEffect of this.groundEffectsById.values()) {
                 groundEffect.destroy();
             }

@@ -2240,11 +2240,27 @@ export class NetworkManager {
         this.sendPacket(command);
     }
 
-    public sendPlayerItemPickupRequested(): void {
+    /**
+     * Asks the server to take a ground item. With no arguments it means "the top item on my own cell" (the legacy
+     * behaviour); with a cell and an instance id the server validates the distance and that this exact instance is still
+     * on that cell before paying anything.
+     */
+    public sendPlayerItemPickupRequested(cell?: { x: number; y: number }, itemUid?: string): void {
+        let uid: bigint | undefined;
+        if (itemUid !== undefined) {
+            uid = BigInt(itemUid);
+            if (uid === 0n) {
+                return;
+            }
+        }
+
         const command = ClientMessage.encode({
             payload: {
                 $case: 'playerItemPickupRequested',
-                value: {},
+                value: {
+                    ...(cell && { x: cell.x, y: cell.y }),
+                    ...(uid !== undefined && { itemUid: uid }),
+                },
             },
         }).finish();
         this.sendPacket(command);

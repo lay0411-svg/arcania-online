@@ -77,9 +77,26 @@ public sealed class InventoryItemState {
 
 /// <summary>One equip mutation emitted by <see cref="InventoryManager"/> after an accepted equip request.</summary>
 public sealed record InventoryEquippedItemChange(string Slot, InventoryItemState Item);
-
 /// <summary>One slot cleared by <see cref="InventoryManager"/> after an accepted unequip or blocker removal.</summary>
 public sealed record InventoryUnequippedItemChange(string Slot, long ItemUid);
+
+/// <summary>
+/// Bag capacity rules for taking a ground item (Phase 2-3): <paramref name="MaxBagSlots"/> bag entries at most, and
+/// <paramref name="MaxStackQuantity"/> units in one stackable entry.
+/// </summary>
+public readonly record struct InventoryCapacity(int MaxBagSlots, int MaxStackQuantity);
+
+/// <summary>Result of the pre-flight check that decides whether a ground item fits in the bag.</summary>
+public enum GroundItemPickupFit {
+    /// <summary>The item can be taken now: it merges into an existing stack or there is room for one more entry.</summary>
+    Fits,
+    /// <summary>Every bag entry is in use and the item would need a new one.</summary>
+    BagFull,
+    /// <summary>The item id is not in the catalog, so it can never be carried.</summary>
+    UnknownItem,
+    /// <summary>The ground stack holds more units than one bag stack may contain.</summary>
+    StackLimit,
+}
 
 /// <summary>Batch of authoritative item mutations produced by one inventory request.</summary>
 public sealed class InventoryMutationResult {
@@ -138,6 +155,9 @@ public sealed class InventoryManager {
 
     public IReadOnlyDictionary<string, InventoryItemState> EquippedItems => equippedItems;
     public IReadOnlyList<InventoryItemState> BagItems => bagItems;
+
+    /// <summary>Number of bag entries in use; compared with <see cref="InventoryCapacity.MaxBagSlots"/> on pickup.</summary>
+    public int BagEntryCount => bagItems.Count;
 
     public InventoryManager(IReadOnlyDictionary<int, ItemConfig> itemsById) {
         ArgumentNullException.ThrowIfNull(itemsById);
@@ -416,6 +436,78 @@ public sealed class InventoryManager {
             quantity: item.Quantity,
             bagZIndex: 0,
             effectOverrides: item.EffectOverrides);
+        return true;
+    }
+
+    /// <summary>
+    /// Decides whether <paramref name="groundItem"/> can be carried right now, without changing any state. The pickup
+    /// path asks this <em>before</em> it removes anything from the ground, so a refusal always leaves the item where it is.
+    /// </summary>
+    public GroundItemPickupFit CheckGroundItemPickup(GroundItemState groundItem, InventoryCapacity capacity) {
+        ArgumentNullException.ThrowIfNull(groundItem);
+        if (!itemsById.TryGetValue(groundItem.ItemId, out var itemDef)) {
+            return GroundItemPickupFit.UnknownItem;
+        }
+
+        if (groundItem.Quantity <= 0 || groundItem.Quantity > capacity.MaxStackQuantity) {
+            return GroundItemPickupFit.StackLimit;
+        }
+
+        if (itemDef.Stackable == true) {
+            for (var i = 0; i < bagItems.Count; i++) {
+                var existing = bagItems[i];
+                if (existing.ItemId != groundItem.ItemId) {
+                    continue;
+                }
+
+                if ((long)existing.Quantity + groundItem.Quantity <= capacity.MaxStackQuantity) {
+                    return GroundItemPickupFit.Fits;
+                }
+            }
+        }
+
+        return bagItems.Count < capacity.MaxBagSlots ? GroundItemPickupFit.Fits : GroundItemPickupFit.BagFull;
+    }
+
+    /// <summary>
+    /// Adds one ground item into the bag within <paramref name="capacity"/>, merging into an existing stack first.
+    /// Returns <see langword="false"/> and changes nothing when <see cref="CheckGroundItemPickup"/> refuses it.
+    /// </summary>
+    public bool TryAddGroundItemToBag(GroundItemState groundItem, InventoryCapacity capacity, out InventoryMutationResult result) {
+        ArgumentNullException.ThrowIfNull(groundItem);
+        result = new InventoryMutationResult();
+        if (CheckGroundItemPickup(groundItem, capacity) != GroundItemPickupFit.Fits) {
+            return false;
+        }
+
+        if (itemsById.TryGetValue(groundItem.ItemId, out var itemDef) && itemDef.Stackable == true) {
+            for (var i = 0; i < bagItems.Count; i++) {
+                var existing = bagItems[i];
+                if (existing.ItemId != groundItem.ItemId) {
+                    continue;
+                }
+
+                if ((long)existing.Quantity + groundItem.Quantity > capacity.MaxStackQuantity) {
+                    continue;
+                }
+
+                existing.Quantity += groundItem.Quantity;
+                result.AddedToBag.Add(existing.Clone());
+                return true;
+            }
+        }
+
+        var newItem = new InventoryItemState(
+            groundItem.ItemId,
+            groundItem.ItemUid,
+            bagX: null,
+            bagY: null,
+            quantity: groundItem.Quantity,
+            bagZIndex: bagItems.Count,
+            effectOverrides: groundItem.EffectOverrides);
+        bagItems.Add(newItem);
+        NormalizeBagZIndices();
+        result.AddedToBag.Add(newItem.Clone());
         return true;
     }
 

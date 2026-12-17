@@ -194,6 +194,16 @@ export interface PlayerItemDropRequested {
 }
 
 export interface PlayerItemPickupRequested {
+  /** Cell that holds the item the player wants to take. Omit both to mean "the top item on my own cell". */
+  x?: number | undefined;
+  y?:
+    | number
+    | undefined;
+  /**
+   * Exact ground-item instance id the player clicked. When set, the server only accepts the request while that same
+   * instance is still the top item on the cell, which refuses a replayed or racing request instead of paying twice.
+   */
+  itemUid?: bigint | undefined;
 }
 
 export interface ChangePlayerAttackTypeRequest {
@@ -2799,11 +2809,23 @@ export const PlayerItemDropRequested: MessageFns<PlayerItemDropRequested> = {
 };
 
 function createBasePlayerItemPickupRequested(): PlayerItemPickupRequested {
-  return {};
+  return { x: undefined, y: undefined, itemUid: undefined };
 }
 
 export const PlayerItemPickupRequested: MessageFns<PlayerItemPickupRequested> = {
-  encode(_: PlayerItemPickupRequested, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+  encode(message: PlayerItemPickupRequested, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.x !== undefined) {
+      writer.uint32(8).int32(message.x);
+    }
+    if (message.y !== undefined) {
+      writer.uint32(16).int32(message.y);
+    }
+    if (message.itemUid !== undefined) {
+      if (BigInt.asIntN(64, message.itemUid) !== message.itemUid) {
+        throw new globalThis.Error("value provided for field message.itemUid of type int64 too large");
+      }
+      writer.uint32(24).int64(message.itemUid);
+    }
     return writer;
   },
 
@@ -2820,6 +2842,30 @@ export const PlayerItemPickupRequested: MessageFns<PlayerItemPickupRequested> = 
       while (reader.pos < end) {
         const tag = reader.uint32();
         switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.x = reader.int32();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.y = reader.int32();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.itemUid = reader.int64() as bigint;
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -2835,8 +2881,11 @@ export const PlayerItemPickupRequested: MessageFns<PlayerItemPickupRequested> = 
   create<I extends Exact<DeepPartial<PlayerItemPickupRequested>, I>>(base?: I): PlayerItemPickupRequested {
     return PlayerItemPickupRequested.fromPartial(base ?? ({} as any));
   },
-  fromPartial<I extends Exact<DeepPartial<PlayerItemPickupRequested>, I>>(_: I): PlayerItemPickupRequested {
+  fromPartial<I extends Exact<DeepPartial<PlayerItemPickupRequested>, I>>(object: I): PlayerItemPickupRequested {
     const message = createBasePlayerItemPickupRequested();
+    message.x = object.x ?? undefined;
+    message.y = object.y ?? undefined;
+    message.itemUid = (object.itemUid !== undefined && object.itemUid !== null) ? BigInt(object.itemUid) : undefined;
     return message;
   },
 };

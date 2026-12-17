@@ -179,7 +179,8 @@ public static class MonsterVisibility {
     /// <summary>Sends <see cref="MonsterDied"/> to every connected player whose view includes <paramref name="monster"/>.</summary>
     /// <remarks>
     /// This is the single death fan-out and therefore the single place kill experience is granted
-    /// (<see cref="Progression.AwardKillExperience"/>); the hit path reports the transition to 0 HP only once.
+    /// (<see cref="Progression.AwardKillExperience"/>) and loot is rolled (<see cref="MonsterDrops.AwardKillDrops"/>);
+    /// the hit path reports the transition to 0 HP only once.
     /// </remarks>
     public static void BroadcastMonsterDied(GameWorldRef wr, GameWorldMonster monster) {
         ArgumentNullException.ThrowIfNull(monster);
@@ -192,6 +193,7 @@ public static class MonsterVisibility {
         }
 
         Progression.AwardKillExperience(wr, monster);
+        MonsterDrops.AwardKillDrops(wr, monster);
     }
 
     /// <summary>Sends <see cref="PlayerReceiveDamage"/> to every connected player whose view includes <paramref name="targetPlayerId"/>'s cell.</summary>

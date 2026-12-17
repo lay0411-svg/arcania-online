@@ -175,6 +175,27 @@ public class GameWorldMonster : GameWorldActionableEntity {
     /// </summary>
     public long? KillingBlowPlayerId { get; private set; }
 
+    /// <summary>
+    /// Drop rows this instance rolls on death (Phase 2-3), resolved from the catalog at spawn; empty when the monster type
+    /// has no table, so no roll ever runs without configured loot.
+    /// </summary>
+    public IReadOnlyList<MonsterDropEntryConfig> DropEntries { get; }
+
+    /// <summary>
+    /// False for GM-summoned monsters: a summoned training dummy must never pay loot even when a player lands the kill.
+    /// Cleared for good by <see cref="SuppressRewards"/>, which the GM kill-all uses for its wipe.
+    /// </summary>
+    public bool AllowsDrops { get; private set; }
+
+    /// <summary>
+    /// Drops the kill credit and the right to drop loot for this instance. Used by the GM kill-all, so an admin wipe pays
+    /// neither experience nor items even for a monster a player had already hit.
+    /// </summary>
+    public void SuppressRewards() {
+        KillingBlowPlayerId = null;
+        AllowsDrops = false;
+    }
+
     /// <summary>Records the player behind the latest damage, so a kill pays the player who landed the killing blow.</summary>
     public void RecordPlayerDamageCredit(long playerId) {
         if (dead || playerId == 0) {
@@ -214,7 +235,9 @@ public class GameWorldMonster : GameWorldActionableEntity {
         int catalogMonsterId = 0,
         int initialFacingDirection = 4,
         MonsterSpellEntry[]? monsterSpells = null,
-        int experienceReward = 0) {
+        int experienceReward = 0,
+        MonsterDropEntryConfig[]? dropEntries = null,
+        bool allowsDrops = true) {
         if (string.IsNullOrWhiteSpace(name)) {
             throw new ArgumentException("Monster name is required.", nameof(name));
         }
@@ -285,6 +308,8 @@ public class GameWorldMonster : GameWorldActionableEntity {
         CorpseDecayDurationMs = corpseDecayDurationMs;
         CatalogMonsterId = catalogMonsterId;
         ExperienceReward = Math.Max(0, experienceReward);
+        DropEntries = dropEntries is { Length: > 0 } drops ? drops : Array.Empty<MonsterDropEntryConfig>();
+        AllowsDrops = allowsDrops;
         SetFacingDirection(initialFacingDirection);
         configuredSpells = monsterSpells is { Length: > 0 } s ? s : Array.Empty<MonsterSpellEntry>();
     }

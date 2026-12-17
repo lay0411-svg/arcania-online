@@ -22,6 +22,24 @@ public static class Config {
     /// </summary>
     public const int MaxItemRestore = 100_000;
 
+    /// <summary>
+    /// Upper bound for one drop entry's <c>maxQuantity</c> (Phase 2-3). A drop row that asks for more than this is a
+    /// configuration mistake: one corpse should never hand out a bag-filling stack.
+    /// </summary>
+    public const int MaxDropQuantity = 1_000;
+
+    /// <summary>Highest accepted value of a drop row's <c>chance</c> (1.0 = every kill drops it).</summary>
+    public const double MaxDropChance = 1.0;
+
+    /// <summary>
+    /// Largest accepted <c>inventory.pickupRangeCells</c>. Pickup is meant to be an adjacent-cell action; a bigger range
+    /// would let a client vacuum a whole screen and would stop matching what the player can see they are standing on.
+    /// </summary>
+    public const int MaxPickupRangeCells = 3;
+
+    /// <summary>Largest accepted <c>monsterDefaults.dropRate</c> multiplier (a fat-fingered rate would flood the map with loot).</summary>
+    public const double MaxMonsterDropRate = 10.0;
+
     /// <summary>Deserializer options shared by all config file loads.</summary>
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
 
@@ -48,6 +66,10 @@ public static class Config {
 
     public static Task<ItemConfig[]> LoadItemsConfig() =>
         LoadJsonAsync<ItemConfig[]>("Items.json", "items");
+
+    /// <summary>Reads <c>Config/DropTables.json</c>, the shared monster drop tables (Phase 2-3).</summary>
+    public static Task<MonsterDropTableConfig[]> LoadDropTablesConfig() =>
+        LoadJsonAsync<MonsterDropTableConfig[]>("DropTables.json", "drop tables");
 
     public static Task<NpcConfig[]> LoadNpcsConfig() =>
         LoadJsonAsync<NpcConfig[]>("NPCs.json", "npcs");
@@ -210,6 +232,133 @@ public static class Config {
                     throw new InvalidOperationException(
                         $"Monsters.json entry id {m.Id} spells[{s}] uses spellId {e.SpellId} ({spell.Name}) with GroundEffect; monster spells cannot use ground-effect spells.");
                 }
+            }
+        }
+    }
+
+    /// <summary>Validates <c>DropTables.json</c> and builds the id lookup used by monster spawn and drop rolls.</summary>
+    public static IReadOnlyDictionary<string, MonsterDropTableConfig> BuildDropTableCatalog(MonsterDropTableConfig[] tables) {
+        ArgumentNullException.ThrowIfNull(tables);
+        var byId = new Dictionary<string, MonsterDropTableConfig>(StringComparer.Ordinal);
+        for (var i = 0; i < tables.Length; i++) {
+            var table = tables[i];
+            if (string.IsNullOrWhiteSpace(table.Id)) {
+                throw new InvalidOperationException($"DropTables.json entry at index {i} has an empty id.");
+            }
+
+            var tableId = table.Id.Trim();
+            if (!byId.TryAdd(tableId, table)) {
+                throw new InvalidOperationException($"Duplicate drop table id '{tableId}' in DropTables.json.");
+            }
+
+            ValidateDropEntries($"DropTables.json table '{tableId}'", table.Entries);
+        }
+
+        return byId;
+    }
+
+    /// <summary>
+    /// Ensures every monster's drop configuration is usable: a monster points at one existing table <em>or</em> carries its
+    /// own rows (never both), and every row refers to an item that exists in <c>Items.json</c>.
+    /// </summary>
+    public static void ValidateMonsterDropReferences(
+        IReadOnlyDictionary<int, MonsterConfig> monstersById,
+        IReadOnlyDictionary<string, MonsterDropTableConfig> dropTablesById,
+        IReadOnlyDictionary<int, ItemConfig> itemsById) {
+        ArgumentNullException.ThrowIfNull(monstersById);
+        ArgumentNullException.ThrowIfNull(dropTablesById);
+        ArgumentNullException.ThrowIfNull(itemsById);
+
+        foreach (var kv in monstersById) {
+            var monster = kv.Value;
+            var hasInlineDrops = monster.Drops is { Length: > 0 };
+            var hasTable = !string.IsNullOrWhiteSpace(monster.DropTable);
+            if (hasInlineDrops && hasTable) {
+                throw new InvalidOperationException(
+                    $"Monsters.json entry id {monster.Id} defines both drops and dropTable; use one of them.");
+            }
+
+            if (hasInlineDrops) {
+                ValidateDropEntries($"Monsters.json entry id {monster.Id} drops", monster.Drops);
+            }
+
+            if (!hasTable) {
+                continue;
+            }
+
+            var tableId = monster.DropTable!.Trim();
+            if (!dropTablesById.TryGetValue(tableId, out var table)) {
+                throw new InvalidOperationException(
+                    $"Monsters.json entry id {monster.Id} references unknown dropTable '{tableId}'.");
+            }
+
+            foreach (var entry in table.Entries) {
+                if (!itemsById.ContainsKey(entry.ItemId)) {
+                    throw new InvalidOperationException(
+                        $"DropTables.json table '{table.Id}' references unknown itemId {entry.ItemId} (used by Monsters.json entry id {monster.Id}).");
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Resolves each monster's effective drop rows once at startup: its inline <c>drops</c> when present, otherwise the
+    /// rows of the table it names. Monsters without either resolve to an empty list and never drop anything.
+    /// </summary>
+    public static IReadOnlyDictionary<int, MonsterDropEntryConfig[]> ResolveMonsterDrops(
+        IReadOnlyDictionary<int, MonsterConfig> monstersById,
+        IReadOnlyDictionary<string, MonsterDropTableConfig> dropTablesById) {
+        ArgumentNullException.ThrowIfNull(monstersById);
+        ArgumentNullException.ThrowIfNull(dropTablesById);
+
+        var resolved = new Dictionary<int, MonsterDropEntryConfig[]>();
+        foreach (var kv in monstersById) {
+            var monster = kv.Value;
+            if (monster.Drops is { Length: > 0 } inline) {
+                resolved[monster.Id] = inline;
+                continue;
+            }
+
+            if (!string.IsNullOrWhiteSpace(monster.DropTable) &&
+                dropTablesById.TryGetValue(monster.DropTable.Trim(), out var table)) {
+                resolved[monster.Id] = table.Entries;
+            }
+        }
+
+        return resolved;
+    }
+
+    /// <summary>Rejects a drop row that could never be rolled or whose quantity range is inverted or out of bounds.</summary>
+    private static void ValidateDropEntries(string context, MonsterDropEntryConfig[]? entries) {
+        if (entries is null || entries.Length == 0) {
+            return;
+        }
+
+        for (var index = 0; index < entries.Length; index++) {
+            var entry = entries[index];
+            if (entry.ItemId < 0) {
+                throw new InvalidOperationException($"{context}[{index}] has negative itemId ({entry.ItemId}).");
+            }
+
+            if (!double.IsFinite(entry.Chance) || entry.Chance < 0 || entry.Chance > MaxDropChance) {
+                throw new InvalidOperationException(
+                    $"{context}[{index}] has chance ({entry.Chance:0.####}); expected 0..{MaxDropChance:0.###}.");
+            }
+
+            var min = entry.MinQuantity ?? 1;
+            var max = entry.MaxQuantity ?? min;
+            if (min < 1) {
+                throw new InvalidOperationException($"{context}[{index}] has minQuantity ({min}); expected at least 1.");
+            }
+
+            if (max < min) {
+                throw new InvalidOperationException(
+                    $"{context}[{index}] has maxQuantity ({max}) below minQuantity ({min}).");
+            }
+
+            if (max > MaxDropQuantity) {
+                throw new InvalidOperationException(
+                    $"{context}[{index}] has maxQuantity ({max}) above the {MaxDropQuantity} limit.");
             }
         }
     }
@@ -693,6 +842,11 @@ public static class Config {
         if (md.Exp < 0) {
             throw new ArgumentOutOfRangeException(nameof(md.Exp), "Default monster experience must be zero or greater.");
         }
+        if (!double.IsFinite(md.DropRate) || md.DropRate < 0 || md.DropRate > MaxMonsterDropRate) {
+            throw new ArgumentOutOfRangeException(
+                nameof(md.DropRate),
+                $"Default monster drop rate ({md.DropRate:0.##}) must be between 0 and {MaxMonsterDropRate:0.##}.");
+        }
         if (settings.Leveling is { } leveling) {
             if (leveling.MaxLevel < 1) {
                 throw new ArgumentOutOfRangeException(nameof(leveling.MaxLevel), "Leveling max level must be at least 1.");
@@ -718,7 +872,34 @@ public static class Config {
         }
         ValidateAdminConfig(settings.Admin);
         ValidateAuthConfig(settings.Auth);
+        ValidateInventoryConfig(settings.Inventory);
         return settings;
+    }
+
+    /// <summary>Verifies the optional <c>inventory</c> section holds usable capacity and pickup-range values.</summary>
+    private static void ValidateInventoryConfig(InventoryConfig? inventory) {
+        if (inventory is null) {
+            return;
+        }
+
+        if (inventory.MaxBagSlots < 1) {
+            throw new InvalidOperationException($"inventory.maxBagSlots ({inventory.MaxBagSlots}) must be at least 1.");
+        }
+
+        if (inventory.MaxStackQuantity < 1) {
+            throw new InvalidOperationException($"inventory.maxStackQuantity ({inventory.MaxStackQuantity}) must be at least 1.");
+        }
+
+        var maxQuantity = Math.Max(Config.MaxDropQuantity, 1);
+        if (inventory.MaxStackQuantity < maxQuantity) {
+            throw new InvalidOperationException(
+                $"inventory.maxStackQuantity ({inventory.MaxStackQuantity}) must be at least the drop quantity limit ({maxQuantity}).");
+        }
+
+        if (inventory.PickupRangeCells < 0 || inventory.PickupRangeCells > Config.MaxPickupRangeCells) {
+            throw new InvalidOperationException(
+                $"inventory.pickupRangeCells ({inventory.PickupRangeCells}) must be between 0 and {Config.MaxPickupRangeCells}.");
+        }
     }
 
     /// <summary>Verifies the optional <c>auth</c> section holds a usable database path and password floor.</summary>
@@ -855,7 +1036,27 @@ public record MonsterConfig(
     /// <summary>Optional AI spell list; each entry references <c>Spells.json</c> by id (ground-effect spells are rejected at startup).</summary>
     MonsterSpellEntry[]? Spells = null,
     /// <summary>Experience granted to the player credited with the kill when omitted; uses <c>monsterDefaults.exp</c> in <c>Settings.json</c>.</summary>
-    int? Exp = null);
+    int? Exp = null,
+    /// <summary>
+    /// Inline drop rows for this monster (JSON <c>drops</c>), each with an item id, a 0–1 chance and an optional quantity
+    /// range. Use this <em>or</em> <see cref="DropTable"/>, not both.
+    /// </summary>
+    MonsterDropEntryConfig[]? Drops = null,
+    /// <summary>
+    /// Id of a shared table in <c>DropTables.json</c> (JSON <c>dropTable</c>). Grouping monsters into tables is how the
+    /// potion tiers are tuned once per tier instead of once per monster.
+    /// </summary>
+    string? DropTable = null);
+
+/// <summary>
+/// One row of a monster drop table (Phase 2-3): <c>itemId</c> is a catalog id from <c>Items.json</c>, <c>chance</c> is an
+/// independent 0–1 roll per kill, and <c>minQuantity</c>/<c>maxQuantity</c> bracket the stack size handed out when the row
+/// hits (both default to 1).
+/// </summary>
+public record MonsterDropEntryConfig(int ItemId, double Chance, int? MinQuantity = null, int? MaxQuantity = null);
+
+/// <summary>Named set of drop rows from <c>Config/DropTables.json</c>, referenced by <see cref="MonsterConfig.DropTable"/>.</summary>
+public record MonsterDropTableConfig(string Id, MonsterDropEntryConfig[] Entries);
 
 /// <summary>Ranged vs melee for catalog <c>weaponType</c> (JSON and <see cref="Mmorpg.Network.ItemDirectoryEntry"/>).</summary>
 public enum ItemWeaponType {
@@ -1105,11 +1306,24 @@ public record MonsterDefaultsConfig(
     int CorpseDecayTime = 3000,
     int RespawnTime = 3000,
     /// <summary>Experience when <c>Monsters.json</c> omits <c>exp</c>; 0 means "this monster rewards nothing".</summary>
-    int Exp = 0);
+    int Exp = 0,
+    /// <summary>
+    /// Multiplier applied to every drop row's <c>chance</c> (Phase 2-3; JSON <c>monsterDefaults.dropRate</c>). 1.0 keeps
+    /// the designed rates, 0 disables monster drops entirely, and 2.0 doubles them - one knob for an event or a test run.
+    /// </summary>
+    double DropRate = 1.0);
 
 /// <summary>Character growth tuning (Phase 2-1); JSON <c>leveling</c> in <c>Settings.json</c>.</summary>
 /// <remarks><see cref="MaxLevel"/> must match the loaded <c>Levels.json</c> table; <see cref="ExpRate"/> multiplies monster experience (1.0 = designed rate) and exists for development and verification.</remarks>
 public record LevelingConfig(int MaxLevel = LevelRules.DefaultMaxLevel, double ExpRate = 1.0);
+
+/// <summary>
+/// Bag capacity and ground-pickup rules (Phase 2-3); JSON <c>inventory</c> in <c>Settings.json</c>.
+/// </summary>
+/// <param name="MaxBagSlots">Most bag entries one character may hold; a pickup that needs a new entry is refused at this count.</param>
+/// <param name="MaxStackQuantity">Most units one stackable bag entry may hold; a pickup that only fits by merging into a stack is refused when that stack is already at this count.</param>
+/// <param name="PickupRangeCells">Largest Chebyshev cell distance a player may stand from a ground item and still take it (0 = same cell only, 1 = the eight neighbours also count).</param>
+public record InventoryConfig(int MaxBagSlots = 100, int MaxStackQuantity = 9_999, int PickupRangeCells = 1);
 
 /// <summary>Shape of <c>Config/Levels.json</c>: the fixed experience table (Phase 2-1).</summary>
 /// <remarks><see cref="ExpToNext"/> holds one row per level from 1 to <see cref="MaxLevel"/>; the last row is 0 because max level has no next level.</remarks>
@@ -1159,7 +1373,12 @@ public record SettingsConfig(
     /// Account store settings; JSON <c>auth</c> in <c>Settings.json</c>. Absent means the development defaults from
     /// <see cref="AuthConfig"/> (<c>Data/arcania.dev.db</c>, 8-character minimum password).
     /// </summary>
-    AuthConfig? Auth = null) {
+    AuthConfig? Auth = null,
+    /// <summary>
+    /// Bag capacity and ground-pickup rules; JSON <c>inventory</c> in <c>Settings.json</c>. Absent uses
+    /// <see cref="InventoryConfig"/> defaults (100 bag entries, 9 999 per stack, pickup from the same or an adjacent cell).
+    /// </summary>
+    InventoryConfig? Inventory = null) {
     /// <summary>Default listen address: loopback only.</summary>
     public const string LoopbackBindHost = "127.0.0.1";
 
@@ -1185,6 +1404,16 @@ public record SettingsConfig(
     /// <summary>Character save directory to use, falling back to the default when the setting is blank.</summary>
     public string ResolveCharactersDirectory() {
         return string.IsNullOrWhiteSpace(CharactersDirectory) ? DefaultCharactersDirectory : CharactersDirectory.Trim();
+    }
+
+    /// <summary>Bag capacity and pickup rules to enforce, falling back to <see cref="InventoryConfig"/> defaults when <c>inventory</c> is absent.</summary>
+    public InventoryConfig ResolveInventory() {
+        return Inventory ?? new InventoryConfig();
+    }
+
+    /// <summary>Effective multiplier for every monster drop chance, from <c>monsterDefaults.dropRate</c> (1.0 when absent).</summary>
+    public double ResolveMonsterDropRate() {
+        return MonsterDefaults?.DropRate ?? 1.0;
     }
 
     /// <summary>Listen address to use, falling back to loopback when the setting is blank.</summary>

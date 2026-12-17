@@ -83,16 +83,32 @@ public static class Inventory {
         return true;
     }
 
-    /// <summary>Adds one authoritative ground item into the player's bag, applying normal stack-merge rules and sending the resulting self delta.</summary>
-    public static bool TryAddGroundItemToBag(GameWorldRef wr, GameWorldPlayer player, GroundItemState groundItem) {
+    /// <summary>
+    /// Adds one authoritative ground item into the player's bag, applying normal stack-merge rules, the world's bag
+    /// capacity (<c>Settings.json</c> <c>inventory</c>) and sending the resulting self delta.
+    /// </summary>
+    /// <param name="fit">Why the item was refused when the result is <see langword="false"/>.</param>
+    public static bool TryAddGroundItemToBag(GameWorldRef wr, GameWorldPlayer player, GroundItemState groundItem, out GroundItemPickupFit fit) {
         ArgumentNullException.ThrowIfNull(player);
         ArgumentNullException.ThrowIfNull(groundItem);
-        if (!player.InventoryManager.TryAddGroundItemToBag(groundItem, out var result)) {
+        var capacity = ToCapacity(wr.Inventory);
+        fit = player.InventoryManager.CheckGroundItemPickup(groundItem, capacity);
+        if (fit != GroundItemPickupFit.Fits) {
+            return false;
+        }
+
+        if (!player.InventoryManager.TryAddGroundItemToBag(groundItem, capacity, out var result)) {
+            fit = player.InventoryManager.CheckGroundItemPickup(groundItem, capacity);
             return false;
         }
 
         ApplyInventoryMutation(wr, player, result);
         return true;
+    }
+
+    /// <summary>Maps the settings-level bag rules onto the manager's capacity value.</summary>
+    private static InventoryCapacity ToCapacity(InventoryConfig config) {
+        return new InventoryCapacity(config.MaxBagSlots, config.MaxStackQuantity);
     }
 
     /// <summary>Sends the self inventory delta and any nearby-player visible-slot appearance updates produced by one inventory mutation.</summary>

@@ -43,6 +43,9 @@ public static class Combat {
                 continue;
             }
 
+            // Admin wipe: no experience and no loot from it, even for a monster a player had already damaged.
+            monster.SuppressRewards();
+
             var damage = monster.Hp;
             if (!monster.TryApplyAttackerHit(wr, damage, now, out var hpAfter)) {
                 continue;

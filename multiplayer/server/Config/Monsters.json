@@ -3,6 +3,7 @@
     "id": 0,
     "name": "Ettin",
     "sprite": "ettin",
+    "dropTable": "veteran",
     "movementSpeed": 700,
     "allegiance": 0,
     "exp": 278,
@@ -14,6 +15,7 @@
     "id": 1,
     "name": "Slime",
     "sprite": "slm",
+    "dropTable": "minion",
     "movementSpeed": 800,
     "exp": 10,
     "hp": 60,
@@ -24,6 +26,7 @@
     "id": 2,
     "name": "Ant",
     "sprite": "ant",
+    "dropTable": "minion",
     "movementSpeed": 220,
     "exp": 30
   },
@@ -31,6 +34,7 @@
     "id": 3,
     "name": "Snake",
     "sprite": "amp",
+    "dropTable": "veteran",
     "movementSpeed": 700,
     "exp": 250
   },
@@ -45,6 +49,7 @@
     "id": 5,
     "name": "Dragon",
     "sprite": "barlog",
+    "dropTable": "boss",
     "movementSpeed": 220,
     "exp": 2000
   },
@@ -52,6 +57,7 @@
     "id": 6,
     "name": "Bunny",
     "sprite": "bunny",
+    "dropTable": "minion",
     "movementSpeed": 220,
     "exp": 30
   },
@@ -59,6 +65,7 @@
     "id": 7,
     "name": "Beholder",
     "sprite": "beholder",
+    "dropTable": "elite",
     "movementSpeed": 220,
     "exp": 900
   },
@@ -66,6 +73,7 @@
     "id": 8,
     "name": "Battle Golem",
     "sprite": "bg",
+    "dropTable": "elite",
     "movementSpeed": 220,
     "exp": 900
   },
@@ -73,6 +81,7 @@
     "id": 9,
     "name": "Cannibal Plant",
     "sprite": "canplant",
+    "dropTable": "minion",
     "movementSpeed": 220,
     "exp": 30
   },
@@ -80,6 +89,7 @@
     "id": 10,
     "name": "Cat",
     "sprite": "cat",
+    "dropTable": "minion",
     "movementSpeed": 220,
     "exp": 30
   },
@@ -87,6 +97,7 @@
     "id": 11,
     "name": "Centaurus",
     "sprite": "centaurus",
+    "dropTable": "veteran",
     "movementSpeed": 220,
     "exp": 250
   },
@@ -94,6 +105,7 @@
     "id": 12,
     "name": "Clay Golem",
     "sprite": "cla",
+    "dropTable": "elite",
     "movementSpeed": 700,
     "attackType": 3,
     "exp": 1020,
@@ -105,6 +117,7 @@
     "id": 13,
     "name": "Claw Turtle",
     "sprite": "clawturtle",
+    "dropTable": "minion",
     "movementSpeed": 220,
     "exp": 30
   },
@@ -112,6 +125,7 @@
     "id": 14,
     "name": "Cyclops",
     "sprite": "cyc",
+    "dropTable": "veteran",
     "movementSpeed": 600,
     "exp": 398,
     "hp": 650,
@@ -122,6 +136,7 @@
     "id": 15,
     "name": "Dark Elf",
     "sprite": "darkelf",
+    "dropTable": "veteran",
     "movementSpeed": 700,
     "chaseDistance": 4,
     "chaseMaxDistance": 8,
@@ -141,6 +156,7 @@
     "id": 16,
     "name": "Elf Master",
     "sprite": "elfmaster",
+    "dropTable": "veteran",
     "movementSpeed": 220,
     "rangedAttack": true,
     "exp": 250
@@ -149,6 +165,7 @@
     "id": 17,
     "name": "Dark Shadow Knight",
     "sprite": "darkknight",
+    "dropTable": "elite",
     "movementSpeed": 220,
     "exp": 900
   },
@@ -156,6 +173,7 @@
     "id": 18,
     "name": "Demon",
     "sprite": "demon",
+    "dropTable": "boss",
     "movementSpeed": 220,
     "exp": 2000
   },
@@ -170,6 +188,7 @@
     "id": 20,
     "name": "Frost",
     "sprite": "frost",
+    "dropTable": "elite",
     "movementSpeed": 220,
     "exp": 900
   },
@@ -177,6 +196,7 @@
     "id": 21,
     "name": "Gargoyle",
     "sprite": "gagoyle",
+    "dropTable": "elite",
     "movementSpeed": 220,
     "exp": 900
   },
@@ -184,6 +204,7 @@
     "id": 22,
     "name": "God's Hand Knight",
     "sprite": "ghk",
+    "dropTable": "elite",
     "movementSpeed": 220,
     "exp": 900
   },
@@ -198,6 +219,7 @@
     "id": 24,
     "name": "Giant Cray Fish",
     "sprite": "giantcrayfish",
+    "dropTable": "minion",
     "movementSpeed": 220,
     "exp": 30
   },
@@ -205,6 +227,7 @@
     "id": 25,
     "name": "Giant Frog",
     "sprite": "giantfrog",
+    "dropTable": "minion",
     "movementSpeed": 220,
     "exp": 30
   },
@@ -212,6 +235,7 @@
     "id": 26,
     "name": "Giant Lizard",
     "sprite": "giantlizard",
+    "dropTable": "minion",
     "movementSpeed": 220,
     "exp": 30
   },
@@ -219,6 +243,7 @@
     "id": 27,
     "name": "Giant Tree",
     "sprite": "giantplant",
+    "dropTable": "minion",
     "movementSpeed": 900,
     "chaseDistance": 20,
     "chaseMaxDistance": 20,
@@ -238,6 +263,7 @@
     "id": 28,
     "name": "Stone Golem",
     "sprite": "gol",
+    "dropTable": "elite",
     "movementSpeed": 700,
     "chaseDistance": 4,
     "chaseMaxDistance": 8,
@@ -271,6 +297,7 @@
     "id": 31,
     "name": "Guard",
     "sprite": "guard",
+    "dropTable": "elite",
     "movementSpeed": 700,
     "chaseDistance": 4,
     "chaseMaxDistance": 8,
@@ -296,6 +323,7 @@
     "id": 32,
     "name": "Hellhound",
     "sprite": "helb",
+    "dropTable": "veteran",
     "movementSpeed": 500,
     "exp": 336,
     "hp": 500,
@@ -306,6 +334,7 @@
     "id": 33,
     "name": "Hellclaw",
     "sprite": "hellclaw",
+    "dropTable": "veteran",
     "movementSpeed": 220,
     "exp": 250
   },
@@ -313,6 +342,7 @@
     "id": 34,
     "name": "Ice Golem",
     "sprite": "icegolem",
+    "dropTable": "elite",
     "movementSpeed": 220,
     "exp": 900
   },
@@ -320,6 +350,7 @@
     "id": 35,
     "name": "Light War Beetle",
     "sprite": "lwb",
+    "dropTable": "veteran",
     "movementSpeed": 220,
     "exp": 250
   },
@@ -327,6 +358,7 @@
     "id": 36,
     "name": "Master Mage Orc",
     "sprite": "mastermageorc",
+    "dropTable": "elite",
     "movementSpeed": 220,
     "exp": 900
   },
@@ -334,6 +366,7 @@
     "id": 37,
     "name": "Minotaur",
     "sprite": "minotaurs",
+    "dropTable": "veteran",
     "movementSpeed": 220,
     "exp": 250
   },
@@ -341,6 +374,7 @@
     "id": 38,
     "name": "Mountain Giant",
     "sprite": "mtgiant",
+    "dropTable": "elite",
     "movementSpeed": 220,
     "exp": 900
   },
@@ -348,6 +382,7 @@
     "id": 39,
     "name": "Nizie",
     "sprite": "nizie",
+    "dropTable": "elite",
     "movementSpeed": 220,
     "exp": 900
   },
@@ -355,6 +390,7 @@
     "id": 40,
     "name": "Orc",
     "sprite": "orc",
+    "dropTable": "veteran",
     "movementSpeed": 700,
     "spells": [
       {
@@ -371,6 +407,7 @@
     "id": 41,
     "name": "Dire Boar",
     "sprite": "direboar",
+    "dropTable": "veteran",
     "movementSpeed": 220,
     "exp": 250
   },
@@ -385,6 +422,7 @@
     "id": 43,
     "name": "Fire Wyvern",
     "sprite": "firewyvern",
+    "dropTable": "boss",
     "movementSpeed": 220,
     "exp": 2000
   },
@@ -392,6 +430,7 @@
     "id": 44,
     "name": "Wyvern",
     "sprite": "wyvern",
+    "dropTable": "boss",
     "movementSpeed": 220,
     "exp": 2000
   },
@@ -399,6 +438,7 @@
     "id": 45,
     "name": "Ugly Wyvern",
     "sprite": "uglywyvern",
+    "dropTable": "boss",
     "movementSpeed": 220,
     "exp": 2000
   },
@@ -406,6 +446,7 @@
     "id": 46,
     "name": "Lich",
     "sprite": "liche",
+    "dropTable": "elite",
     "movementSpeed": 220,
     "exp": 900
   },
@@ -413,6 +454,7 @@
     "id": 47,
     "name": "Ogre",
     "sprite": "orge",
+    "dropTable": "veteran",
     "movementSpeed": 700,
     "exp": 606,
     "hp": 680,
@@ -423,6 +465,7 @@
     "id": 48,
     "name": "Rudolph",
     "sprite": "rudolph",
+    "dropTable": "elite",
     "movementSpeed": 1000,
     "exp": 844,
     "hp": 1200,
@@ -440,6 +483,7 @@
     "id": 50,
     "name": "Scorpion",
     "sprite": "scp",
+    "dropTable": "minion",
     "movementSpeed": 600,
     "exp": 58,
     "hp": 190,
@@ -450,6 +494,7 @@
     "id": 51,
     "name": "Skeleton",
     "sprite": "ske",
+    "dropTable": "minion",
     "movementSpeed": 600,
     "exp": 92,
     "hp": 200,
@@ -460,6 +505,7 @@
     "id": 52,
     "name": "Sorceress",
     "sprite": "sorceress",
+    "dropTable": "elite",
     "movementSpeed": 200,
     "chaseDistance": 20,
     "chaseMaxDistance": 20,
@@ -500,6 +546,7 @@
     "id": 53,
     "name": "Stalker",
     "sprite": "stalker",
+    "dropTable": "veteran",
     "movementSpeed": 220,
     "exp": 250
   },
@@ -507,6 +554,7 @@
     "id": 54,
     "name": "Tentocle",
     "sprite": "tentocle",
+    "dropTable": "veteran",
     "movementSpeed": 220,
     "exp": 250
   },
@@ -514,6 +562,7 @@
     "id": 55,
     "name": "Tigerworm",
     "sprite": "tigerworm",
+    "dropTable": "veteran",
     "movementSpeed": 220,
     "exp": 250
   },
@@ -521,6 +570,7 @@
     "id": 56,
     "name": "Temple Knight",
     "sprite": "tk",
+    "dropTable": "elite",
     "movementSpeed": 220,
     "exp": 900
   },
@@ -528,6 +578,7 @@
     "id": 57,
     "name": "Ancient Temple Knight",
     "sprite": "tpknight",
+    "dropTable": "elite",
     "movementSpeed": 220,
     "exp": 900
   },
@@ -535,6 +586,7 @@
     "id": 58,
     "name": "Troll",
     "sprite": "troll",
+    "dropTable": "veteran",
     "movementSpeed": 220,
     "exp": 250
   },
@@ -542,6 +594,7 @@
     "id": 59,
     "name": "Unicorn",
     "sprite": "unicorn",
+    "dropTable": "elite",
     "movementSpeed": 220,
     "exp": 900
   },
@@ -549,6 +602,7 @@
     "id": 60,
     "name": "Werewolf",
     "sprite": "werewolf",
+    "dropTable": "veteran",
     "movementSpeed": 700,
     "exp": 533,
     "hp": 600,
@@ -559,6 +613,7 @@
     "id": 61,
     "name": "Zombie",
     "sprite": "zom",
+    "dropTable": "minion",
     "movementSpeed": 220,
     "exp": 30
   },
@@ -566,6 +621,7 @@
     "id": 62,
     "name": "Abaddon (incomplete)",
     "sprite": "yspro",
+    "dropTable": "boss",
     "movementSpeed": 220,
     "exp": 2000
   }

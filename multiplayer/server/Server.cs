@@ -62,6 +62,13 @@ var spellsById = Config.BuildSpellCatalog(spellsConfig);
 Config.ValidateMonsterSpellReferences(monstersById, spellsById);
 var itemsConfig = await Config.LoadItemsConfig();
 var itemsById = Config.BuildItemCatalog(itemsConfig);
+// Phase 2-3: monster drop tables are data too (Config/DropTables.json); every reference is checked before any world starts.
+var dropTablesConfig = await Config.LoadDropTablesConfig();
+var dropTablesById = Config.BuildDropTableCatalog(dropTablesConfig);
+Config.ValidateMonsterDropReferences(monstersById, dropTablesById, itemsById);
+var monsterDropsByMonsterId = Config.ResolveMonsterDrops(monstersById, dropTablesById);
+Console.WriteLine(
+    $"[Server] Monster drops: {dropTablesById.Count} tables, {monsterDropsByMonsterId.Count} monsters with loot, rate x{settings.ResolveMonsterDropRate():0.##}.");
 var npcsConfig = await Config.LoadNpcsConfig();
 var npcsById = Config.BuildNpcCatalog(npcsConfig);
 var mapsDirectory = Path.Combine(Directory.GetCurrentDirectory(), "Config", "maps");
@@ -148,7 +155,8 @@ foreach (var gw in gameWorlds) {
         gw.DwellAreas,
         teleportLocs,
         gw.Npcs,
-        gw.WorkerThread);
+        gw.WorkerThread,
+        monsterDropsByMonsterId);
     Console.WriteLine($"[Server] Loaded game world '{gw.Id}' ({gw.Name}): map {gw.Map}, size {occupancyTracker.SizeX}x{occupancyTracker.SizeY}, {occupancyTracker.OccupiedCount} blocked cells, worker thread {world.WorkerThreadId}");
 }
 var globalWorld = worldRegistry.RegisterGlobalWorld(new GlobalWorld("global", settings), settings.Threads.GlobalWorldWorkerThread);

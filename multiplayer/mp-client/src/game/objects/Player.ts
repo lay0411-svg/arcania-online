@@ -2060,12 +2060,15 @@ export class Player extends GameObject {
     }
 
     /**
-     * Switches to PickUp state when the player clicks on their current cell.
+     * Switches to PickUp state when the player clicks a cell with an item on it (or their own cell).
      * Plays the pickup animation once at idle speed, then returns to idle.
      * Repeated clicks on the same cell will trigger PickUp again (looping).
      * Armaments are hidden during PickUp (no animations for them) and restored when returning to idle.
+     *
+     * @param itemUid Ground item instance the player clicked, when known; the server only accepts that exact instance.
+     * @param cell Cell that holds the item; omitted means the player's own cell.
      */
-    public requestPickUp(): void {
+    public requestPickUp(itemUid?: string, cell?: { x: number; y: number }): void {
         if (this.dead ||
             this.isAttacking() ||
             this.isInBowStance() ||
@@ -2081,7 +2084,7 @@ export class Player extends GameObject {
         this.cancelMovement();
         if (this.isLocalPlayer) {
             getNetworkManager(this.scene.game)?.sendPlayerPickupRequested(this.direction);
-            getNetworkManager(this.scene.game)?.sendPlayerItemPickupRequested();
+            getNetworkManager(this.scene.game)?.sendPlayerItemPickupRequested(cell, itemUid);
         }
         this.switchPlayerState(PlayerState.PickUp, true);
     }

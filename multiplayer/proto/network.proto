@@ -147,6 +147,12 @@ message PlayerItemDropRequested {
 }
 
 message PlayerItemPickupRequested {
+  // Cell that holds the item the player wants to take. Omit both to mean "the top item on my own cell".
+  optional int32 x = 1;
+  optional int32 y = 2;
+  // Exact ground-item instance id the player clicked. When set, the server only accepts the request while that same
+  // instance is still the top item on the cell, which refuses a replayed or racing request instead of paying twice.
+  optional int64 item_uid = 3;
 }
 
 message ChangePlayerAttackTypeRequest {

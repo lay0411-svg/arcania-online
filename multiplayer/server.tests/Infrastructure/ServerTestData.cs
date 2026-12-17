@@ -16,13 +16,17 @@ internal sealed class ServerTestData {
         IReadOnlyDictionary<int, MonsterConfig> monstersById,
         IReadOnlyDictionary<int, SpellConfig> spellsById,
         IReadOnlyDictionary<int, ItemConfig> itemsById,
-        IReadOnlyDictionary<int, NpcConfig> npcsById) {
+        IReadOnlyDictionary<int, NpcConfig> npcsById,
+        IReadOnlyDictionary<string, MonsterDropTableConfig> dropTablesById,
+        IReadOnlyDictionary<int, MonsterDropEntryConfig[]> monsterDropsByMonsterId) {
         Settings = settings;
         MonsterCatalogBySprite = monsterCatalogBySprite;
         MonstersById = monstersById;
         SpellsById = spellsById;
         ItemsById = itemsById;
         NpcsById = npcsById;
+        DropTablesById = dropTablesById;
+        MonsterDropsByMonsterId = monsterDropsByMonsterId;
     }
 
     private static readonly Lazy<ServerTestData> instance = new(Load);
@@ -36,6 +40,12 @@ internal sealed class ServerTestData {
     public IReadOnlyDictionary<int, SpellConfig> SpellsById { get; }
     public IReadOnlyDictionary<int, ItemConfig> ItemsById { get; }
     public IReadOnlyDictionary<int, NpcConfig> NpcsById { get; }
+
+    /// <summary>Phase 2-3 drop tables from the repository <c>Config/DropTables.json</c>.</summary>
+    public IReadOnlyDictionary<string, MonsterDropTableConfig> DropTablesById { get; }
+
+    /// <summary>Effective drop rows per catalog monster id, resolved exactly like the server does at startup.</summary>
+    public IReadOnlyDictionary<int, MonsterDropEntryConfig[]> MonsterDropsByMonsterId { get; }
 
     /// <summary>Sprite name of a catalog monster, used by <c>SummonMonsterRequested</c> tests.</summary>
     public string FirstMonsterSprite => MonstersById.Values.OrderBy(m => m.Id).First().Sprite;
@@ -69,12 +79,17 @@ internal sealed class ServerTestData {
         var spells = TestRepository.LoadConfig<SpellConfig[]>("Spells.json");
         var items = TestRepository.LoadConfig<ItemConfig[]>("Items.json");
         var npcs = TestRepository.LoadConfig<NpcConfig[]>("NPCs.json");
+        var itemsById = Config.BuildItemCatalog(items);
+        var dropTables = Config.BuildDropTableCatalog(TestRepository.LoadConfig<MonsterDropTableConfig[]>("DropTables.json"));
+        Config.ValidateMonsterDropReferences(byId, dropTables, itemsById);
         return new ServerTestData(
             settings,
             bySprite,
             byId,
             Config.BuildSpellCatalog(spells),
-            Config.BuildItemCatalog(items),
-            Config.BuildNpcCatalog(npcs));
+            itemsById,
+            Config.BuildNpcCatalog(npcs),
+            dropTables,
+            Config.ResolveMonsterDrops(byId, dropTables));
     }
 }
