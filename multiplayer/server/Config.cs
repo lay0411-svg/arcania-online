@@ -697,6 +697,38 @@ public static class Config {
                 $"auth.ticketLifetimeSeconds ({auth.TicketLifetimeSeconds}) must be between " +
                 $"{AuthConfig.MinTicketLifetimeSeconds} and {AuthConfig.MaxTicketLifetimeSeconds}.");
         }
+
+        foreach (var entry in auth.ResolveTrustedProxies()) {
+            if (!Server.Auth.TrustedProxyNetwork.TryParse(entry, out _, out var proxyError)) {
+                throw new InvalidOperationException($"auth.trustedProxies: {proxyError}");
+            }
+        }
+
+        if (auth.LoginRateLimit is { } limit) {
+            if (limit.IpMaxRequests < AuthLoginRateLimitConfig.MinIpMaxRequests || limit.IpMaxRequests > AuthLoginRateLimitConfig.MaxIpMaxRequests) {
+                throw new InvalidOperationException(
+                    $"auth.loginRateLimit.ipMaxRequests ({limit.IpMaxRequests}) must be between " +
+                    $"{AuthLoginRateLimitConfig.MinIpMaxRequests} and {AuthLoginRateLimitConfig.MaxIpMaxRequests}.");
+            }
+
+            if (limit.IpWindowSeconds < AuthLoginRateLimitConfig.MinIpWindowSeconds || limit.IpWindowSeconds > AuthLoginRateLimitConfig.MaxIpWindowSeconds) {
+                throw new InvalidOperationException(
+                    $"auth.loginRateLimit.ipWindowSeconds ({limit.IpWindowSeconds}) must be between " +
+                    $"{AuthLoginRateLimitConfig.MinIpWindowSeconds} and {AuthLoginRateLimitConfig.MaxIpWindowSeconds}.");
+            }
+
+            if (limit.AccountMaxFailures < AuthLoginRateLimitConfig.MinAccountMaxFailures || limit.AccountMaxFailures > AuthLoginRateLimitConfig.MaxAccountMaxFailures) {
+                throw new InvalidOperationException(
+                    $"auth.loginRateLimit.accountMaxFailures ({limit.AccountMaxFailures}) must be between " +
+                    $"{AuthLoginRateLimitConfig.MinAccountMaxFailures} and {AuthLoginRateLimitConfig.MaxAccountMaxFailures}.");
+            }
+
+            if (limit.AccountLockSeconds < AuthLoginRateLimitConfig.MinAccountLockSeconds || limit.AccountLockSeconds > AuthLoginRateLimitConfig.MaxAccountLockSeconds) {
+                throw new InvalidOperationException(
+                    $"auth.loginRateLimit.accountLockSeconds ({limit.AccountLockSeconds}) must be between " +
+                    $"{AuthLoginRateLimitConfig.MinAccountLockSeconds} and {AuthLoginRateLimitConfig.MaxAccountLockSeconds}.");
+            }
+        }
     }
 
     /// <summary>Verifies <c>admin.gmNetworkIds</c> holds only non-empty, unique network ids.</summary>
@@ -875,7 +907,15 @@ public record AuthConfig(
     /// Lifetime in seconds of a one-time WebSocket login ticket issued by <c>POST /auth/login</c>. Must be between
     /// <see cref="MinTicketLifetimeSeconds"/> and <see cref="MaxTicketLifetimeSeconds"/>; default 60 seconds.
     /// </summary>
-    int TicketLifetimeSeconds = AuthConfig.DefaultTicketLifetimeSeconds) {
+    int TicketLifetimeSeconds = AuthConfig.DefaultTicketLifetimeSeconds,
+    /// <summary>
+    /// Reverse proxies whose <c>X-Forwarded-For</c> header is trusted to name the client address (IPs or CIDR ranges,
+    /// e.g. <c>127.0.0.1</c> for a proxy on this host). Empty by default: the socket address is always used and the
+    /// header is ignored.
+    /// </summary>
+    string[]? TrustedProxies = null,
+    /// <summary>Login rate limiting and temporary lockout settings; JSON <c>auth.loginRateLimit</c>.</summary>
+    AuthLoginRateLimitConfig? LoginRateLimit = null) {
     /// <summary>Default account database, kept beside <c>Chars.dev</c> and ignored by git.</summary>
     public const string DefaultDatabasePath = "Data/arcania.dev.db";
 
@@ -895,6 +935,49 @@ public record AuthConfig(
     /// <summary>Effective ticket lifetime in seconds (out-of-range values clamp to the allowed window).</summary>
     public int ResolveTicketLifetimeSeconds() =>
         Math.Clamp(TicketLifetimeSeconds, MinTicketLifetimeSeconds, MaxTicketLifetimeSeconds);
+
+    /// <summary>Trusted reverse proxy entries (IPs/CIDRs); empty when not configured.</summary>
+    public string[] ResolveTrustedProxies() =>
+        TrustedProxies?.Where(entry => !string.IsNullOrWhiteSpace(entry)).Select(entry => entry.Trim()).ToArray()
+        ?? Array.Empty<string>();
+
+    /// <summary>Effective login rate-limit policy (defaults when the section is absent, values clamped to valid ranges).</summary>
+    public Server.Auth.LoginRateLimitPolicy ResolveLoginRateLimitPolicy() {
+        var configured = LoginRateLimit ?? new AuthLoginRateLimitConfig();
+        return new Server.Auth.LoginRateLimitPolicy(
+            Math.Clamp(configured.IpMaxRequests, AuthLoginRateLimitConfig.MinIpMaxRequests, AuthLoginRateLimitConfig.MaxIpMaxRequests),
+            TimeSpan.FromSeconds(Math.Clamp(configured.IpWindowSeconds, AuthLoginRateLimitConfig.MinIpWindowSeconds, AuthLoginRateLimitConfig.MaxIpWindowSeconds)),
+            Math.Clamp(configured.AccountMaxFailures, AuthLoginRateLimitConfig.MinAccountMaxFailures, AuthLoginRateLimitConfig.MaxAccountMaxFailures),
+            TimeSpan.FromSeconds(Math.Clamp(configured.AccountLockSeconds, AuthLoginRateLimitConfig.MinAccountLockSeconds, AuthLoginRateLimitConfig.MaxAccountLockSeconds)));
+    }
+}
+
+/// <summary>Login protection settings; JSON <c>auth.loginRateLimit</c> in <c>Settings.json</c>.</summary>
+/// <param name="IpMaxRequests">Requests one client address may make per window (successes and failures count alike).</param>
+/// <param name="IpWindowSeconds">Window length in seconds for <paramref name="IpMaxRequests"/>.</param>
+/// <param name="AccountMaxFailures">Consecutive failed credential checks before the account name is locked.</param>
+/// <param name="AccountLockSeconds">How long the lock lasts before the account unlocks automatically.</param>
+public record AuthLoginRateLimitConfig(
+    int IpMaxRequests = 20,
+    int IpWindowSeconds = 60,
+    int AccountMaxFailures = 5,
+    int AccountLockSeconds = 300) {
+    /// <summary>Smallest accepted per-address request limit.</summary>
+    public const int MinIpMaxRequests = 1;
+    /// <summary>Largest accepted per-address request limit.</summary>
+    public const int MaxIpMaxRequests = 100_000;
+    /// <summary>Shortest accepted address window, in seconds.</summary>
+    public const int MinIpWindowSeconds = 1;
+    /// <summary>Longest accepted address window, in seconds.</summary>
+    public const int MaxIpWindowSeconds = 86_400;
+    /// <summary>Smallest accepted account failure threshold.</summary>
+    public const int MinAccountMaxFailures = 1;
+    /// <summary>Largest accepted account failure threshold.</summary>
+    public const int MaxAccountMaxFailures = 1_000;
+    /// <summary>Shortest accepted lockout duration, in seconds.</summary>
+    public const int MinAccountLockSeconds = 1;
+    /// <summary>Longest accepted lockout duration, in seconds.</summary>
+    public const int MaxAccountLockSeconds = 86_400;
 }
 
 /// <summary>Thresholds for detecting impossibly fast movement and applying server-side paralysis.</summary>
@@ -1031,5 +1114,15 @@ public record SettingsConfig(
     /// <summary>One-time WebSocket ticket lifetime in seconds, falling back to 60 when <c>auth</c> is absent.</summary>
     public int ResolveAuthTicketLifetimeSeconds() {
         return (Auth ?? new AuthConfig()).ResolveTicketLifetimeSeconds();
+    }
+
+    /// <summary>Trusted reverse proxy entries from <c>auth.trustedProxies</c>; empty when absent.</summary>
+    public string[] ResolveAuthTrustedProxies() {
+        return (Auth ?? new AuthConfig()).ResolveTrustedProxies();
+    }
+
+    /// <summary>Effective login rate-limit policy from <c>auth.loginRateLimit</c>; defaults when absent.</summary>
+    public Server.Auth.LoginRateLimitPolicy ResolveAuthLoginRateLimitPolicy() {
+        return (Auth ?? new AuthConfig()).ResolveLoginRateLimitPolicy();
     }
 }

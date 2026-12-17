@@ -62,4 +62,10 @@ public static class AuthMessages {
 
     /// <summary>Reply when a registration collides with an existing username.</summary>
     public const string UsernameTaken = "That username is already taken.";
+
+    /// <summary>
+    /// Reply when a login or character request is stopped by rate limiting or a temporary account lockout. Deliberately
+    /// the same wording for both so the answer never reveals whether the account exists.
+    /// </summary>
+    public const string TooManyAttempts = "Too many attempts. Please try again later.";
 }

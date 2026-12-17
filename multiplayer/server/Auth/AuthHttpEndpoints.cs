@@ -46,9 +46,22 @@ public static class AuthHttpEndpoints {
     }
 
     /// <summary>Maps <c>POST /auth/register</c>, <c>POST /auth/login</c>, and <c>POST /auth/characters</c>.</summary>
-    public static void MapAuthEndpoints(WebApplication app, LoginTicketService service) {
+    /// <param name="app">Web application to map the routes onto.</param>
+    /// <param name="service">Login/ticket service behind the routes.</param>
+    /// <param name="clientIpResolver">Resolves the client address for login rate limiting; null uses the socket peer only.</param>
+    public static void MapAuthEndpoints(WebApplication app, LoginTicketService service, ClientIpResolver? clientIpResolver = null) {
         ArgumentNullException.ThrowIfNull(app);
         ArgumentNullException.ThrowIfNull(service);
+
+        string? ResolveClientIp(HttpContext context) {
+            var remote = context.Connection.RemoteIpAddress;
+            if (clientIpResolver is null) {
+                return remote?.ToString();
+            }
+
+            var forwarded = context.Request.Headers["X-Forwarded-For"].ToString();
+            return clientIpResolver.ResolveOrNull(remote, forwarded)?.ToString();
+        }
 
         app.MapPost("/auth/register", async (HttpContext context) => {
             var request = await ReadJsonAsync<RegisterRequest>(context.Request, context.RequestAborted);
@@ -85,7 +98,11 @@ public static class AuthHttpEndpoints {
                 return BadRequest("invalid_request", "Request body is required.");
             }
 
-            var result = await service.LoginAsync(request.Username, request.Password, context.RequestAborted);
+            var result = await service.LoginAsync(request.Username, request.Password, ResolveClientIp(context), context.RequestAborted);
+            if (result.RateLimited) {
+                return TooManyAttempts(context, result.RetryAfter);
+            }
+
             if (!result.Succeeded || result.Account is null || result.Ticket is null) {
                 return Results.Json(
                     new { error = "invalid_credentials", message = result.Message },
@@ -117,7 +134,12 @@ public static class AuthHttpEndpoints {
                 request.Username,
                 request.Password,
                 request.CharacterName,
+                ResolveClientIp(context),
                 context.RequestAborted);
+            if (result.RateLimited) {
+                return TooManyAttempts(context, result.RetryAfter);
+            }
+
             if (result.Succeeded && result.Character is not null) {
                 return Results.Json(
                     new { characterId = result.Character.CharacterId, name = result.Character.Name },
@@ -137,6 +159,16 @@ public static class AuthHttpEndpoints {
             };
             return Results.Json(new { error, message = result.Message }, statusCode: status);
         });
+    }
+
+    private static IResult TooManyAttempts(HttpContext context, TimeSpan retryAfter) {
+        var seconds = retryAfter > TimeSpan.Zero
+            ? (long)Math.Ceiling(retryAfter.TotalSeconds)
+            : 1;
+        context.Response.Headers.RetryAfter = seconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return Results.Json(
+            new { error = "too_many_attempts", message = AuthMessages.TooManyAttempts, retryAfterSeconds = seconds },
+            statusCode: StatusCodes.Status429TooManyRequests);
     }
 
     private static IResult BadRequest(string error, string message) =>

@@ -74,6 +74,13 @@
   "auth": {
     "databasePath": "Data/arcania.dev.db",
     "passwordMinLength": 8,
-    "ticketLifetimeSeconds": 60
+    "ticketLifetimeSeconds": 60,
+    "trustedProxies": [],
+    "loginRateLimit": {
+      "ipMaxRequests": 20,
+      "ipWindowSeconds": 60,
+      "accountMaxFailures": 5,
+      "accountLockSeconds": 300
+    }
   }
 }

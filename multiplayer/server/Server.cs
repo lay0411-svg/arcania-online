@@ -86,7 +86,15 @@ try {
 } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException) {
     Console.WriteLine($"[Server] Character store audit skipped: {ex.Message}");
 }
-var loginTickets = new LoginTicketService(authServices.Auth, authTickets, characterServices.Service);
+var loginAttempts = new LoginAttemptGuard(TimeProvider.System, settings.ResolveAuthLoginRateLimitPolicy());
+var clientIpResolver = new ClientIpResolver(settings.ResolveAuthTrustedProxies());
+var loginTickets = new LoginTicketService(authServices.Auth, authTickets, characterServices.Service, loginAttempts);
+Console.WriteLine(
+    $"[Server] Login protection: {loginAttempts.Policy.IpMaxRequests} requests/{loginAttempts.Policy.IpWindow.TotalSeconds:0}s per address, " +
+    $"lockout after {loginAttempts.Policy.AccountMaxFailures} failures for {loginAttempts.Policy.AccountLockout.TotalSeconds:0}s; " +
+    (clientIpResolver.HasTrustedProxies
+        ? $"trusted proxies: {string.Join(", ", clientIpResolver.TrustedProxies.Select(p => $"{p.Network}/{p.PrefixLength}"))}."
+        : "trusted proxies: none (X-Forwarded-For ignored)."));
 var connectionAuthenticator = new ConnectionAuthenticator(
     authTickets,
     authServices.Accounts,
@@ -179,7 +187,7 @@ app.Lifetime.ApplicationStopping.Register(() => {
 
 app.UseWebSockets();
 AuthHttpEndpoints.UseAuthCors(app);
-AuthHttpEndpoints.MapAuthEndpoints(app, loginTickets);
+AuthHttpEndpoints.MapAuthEndpoints(app, loginTickets, clientIpResolver);
 
 // Per-connection state machine: authenticate → route binary ClientMessage to GameWorld; teardown notifies world and drains send queue.
 app.Map("/ws", async context => {
