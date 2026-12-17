@@ -96,6 +96,25 @@ export enum SpellCastFailReason {
   UNRECOGNIZED = -1,
 }
 
+export enum ShopTransactionOutcome {
+  SHOP_TRANSACTION_OUTCOME_UNSPECIFIED = 0,
+  SHOP_TRANSACTION_OUTCOME_SUCCESS = 1,
+  SHOP_TRANSACTION_OUTCOME_INSUFFICIENT_ADENA = 2,
+  SHOP_TRANSACTION_OUTCOME_BAG_FULL = 3,
+  SHOP_TRANSACTION_OUTCOME_UNKNOWN_ITEM = 4,
+  SHOP_TRANSACTION_OUTCOME_INVALID_QUANTITY = 5,
+  SHOP_TRANSACTION_OUTCOME_ITEM_NOT_OWNED = 6,
+  SHOP_TRANSACTION_OUTCOME_ITEM_NOT_SELLABLE = 7,
+  SHOP_TRANSACTION_OUTCOME_ITEM_EQUIPPED = 8,
+  SHOP_TRANSACTION_OUTCOME_SHOP_NOT_FOUND = 9,
+  SHOP_TRANSACTION_OUTCOME_OUT_OF_RANGE = 10,
+  SHOP_TRANSACTION_OUTCOME_DUPLICATE_REPLAYED = 11,
+  SHOP_TRANSACTION_OUTCOME_INTERNAL_ERROR = 12,
+  /** SHOP_TRANSACTION_OUTCOME_INVALID_REQUEST - The request itself was malformed or arrived without an open shop (missing/blank request id, window not open). */
+  SHOP_TRANSACTION_OUTCOME_INVALID_REQUEST = 13,
+  UNRECOGNIZED = -1,
+}
+
 export interface ClientMessage {
   payload:
     | { $case: "pingRequest"; value: PingRequest }
@@ -142,6 +161,18 @@ export interface ClientMessage {
     | //
     /** Client-initiated character save (Phase 1-4); the server answers with SaveCharacterAck carrying the same request_id. */
     { $case: "saveCharacterRequest"; value: SaveCharacterRequest }
+    | //
+    /** Phase 3-1 NPC shop: open the shop of the NPC instance the player tapped (instance id from NpcsEnteredRange). */
+    { $case: "shopOpenRequest"; value: ShopOpenRequest }
+    | //
+    /** Phase 3-1 shop purchase. request_id makes the request idempotent: a resend is answered from the ledger, never charged twice. */
+    { $case: "shopBuyRequest"; value: ShopBuyRequest }
+    | //
+    /** Phase 3-1 shop sale. Same idempotency contract as shop_buy_request. */
+    { $case: "shopSellRequest"; value: ShopSellRequest }
+    | //
+    /** Phase 3-1: the shop window closed; the server drops the open-shop state for that NPC. */
+    { $case: "shopCloseRequest"; value: ShopCloseRequest }
     | undefined;
 }
 
@@ -545,6 +576,11 @@ export interface ServerMessage {
     { $case: "playerProgress"; value: PlayerProgress }
     | { $case: "expGained"; value: ExpGained }
     | { $case: "levelUp"; value: LevelUp }
+    | //
+    /** Phase 3-1 currency and NPC shop. */
+    { $case: "adenaUpdated"; value: AdenaUpdated }
+    | { $case: "shopOpened"; value: ShopOpened }
+    | { $case: "shopTransactionResult"; value: ShopTransactionResult }
     | undefined;
 }
 
@@ -727,6 +763,8 @@ export interface InitialState {
   /** Defense points: one per five levels; each point reduces incoming damage by 2% (capped at 60%). */
   defense: number;
   damageReductionPercent: number;
+  /** Phase 3-1: the character's money. Always server-decided; the client only displays it. */
+  adena: bigint;
 }
 
 export interface ItemAddedToBag {
@@ -1128,6 +1166,71 @@ export interface NpcInRange {
   direction: number;
 }
 
+export interface ShopOpenRequest {
+  /** Server instance id of the NPC the player interacted with (not the catalog id). */
+  npcId: bigint;
+}
+
+export interface ShopBuyRequest {
+  npcId: bigint;
+  itemId: number;
+  quantity: number;
+  /** Client-generated idempotency key (UUID); a resend of the same key is never charged twice. */
+  requestId: string;
+}
+
+export interface ShopSellRequest {
+  npcId: bigint;
+  /** Bag instance id of the item being sold; the server verifies the row and its quantity itself. */
+  itemUid: bigint;
+  quantity: number;
+  requestId: string;
+}
+
+export interface ShopCloseRequest {
+  npcId: bigint;
+}
+
+/** One purchasable row of a shop, with the price the server will charge. */
+export interface ShopItemEntry {
+  itemId: number;
+  name: string;
+  buyPrice: bigint;
+  /** Price the shop pays for one unit; 0 means the shop does not buy this item. */
+  sellPrice: bigint;
+  /** Units the player currently carries (bag + equipped). */
+  ownedQuantity: number;
+}
+
+export interface ShopOpened {
+  npcId: bigint;
+  catalogNpcId: number;
+  shopId: string;
+  shopName: string;
+  items: ShopItemEntry[];
+  /** The player's adena at the moment the window opened. */
+  adena: bigint;
+}
+
+export interface ShopTransactionResult {
+  /** Echo of the request_id, so the client can match (and drop) its pending request. */
+  requestId: string;
+  outcome: ShopTransactionOutcome;
+  isSale: boolean;
+  itemId: number;
+  itemUid: bigint;
+  quantity: number;
+  unitPrice: bigint;
+  totalPrice: bigint;
+  /** The player's adena after the transaction (unchanged when the outcome is not SUCCESS and not DUPLICATE_REPLAYED). */
+  adena: bigint;
+  message: string;
+}
+
+export interface AdenaUpdated {
+  adena: bigint;
+}
+
 export interface NpcsEnteredRange {
   npcs: NpcInRange[];
 }
@@ -1337,6 +1440,18 @@ export const ClientMessage: MessageFns<ClientMessage> = {
         break;
       case "saveCharacterRequest":
         SaveCharacterRequest.encode(message.payload.value, writer.uint32(338).fork()).join();
+        break;
+      case "shopOpenRequest":
+        ShopOpenRequest.encode(message.payload.value, writer.uint32(346).fork()).join();
+        break;
+      case "shopBuyRequest":
+        ShopBuyRequest.encode(message.payload.value, writer.uint32(354).fork()).join();
+        break;
+      case "shopSellRequest":
+        ShopSellRequest.encode(message.payload.value, writer.uint32(362).fork()).join();
+        break;
+      case "shopCloseRequest":
+        ShopCloseRequest.encode(message.payload.value, writer.uint32(370).fork()).join();
         break;
     }
     return writer;
@@ -1796,6 +1911,38 @@ export const ClientMessage: MessageFns<ClientMessage> = {
             };
             continue;
           }
+          case 43: {
+            if (tag !== 346) {
+              break;
+            }
+
+            message.payload = { $case: "shopOpenRequest", value: ShopOpenRequest.decode(reader, reader.uint32()) };
+            continue;
+          }
+          case 44: {
+            if (tag !== 354) {
+              break;
+            }
+
+            message.payload = { $case: "shopBuyRequest", value: ShopBuyRequest.decode(reader, reader.uint32()) };
+            continue;
+          }
+          case 45: {
+            if (tag !== 362) {
+              break;
+            }
+
+            message.payload = { $case: "shopSellRequest", value: ShopSellRequest.decode(reader, reader.uint32()) };
+            continue;
+          }
+          case 46: {
+            if (tag !== 370) {
+              break;
+            }
+
+            message.payload = { $case: "shopCloseRequest", value: ShopCloseRequest.decode(reader, reader.uint32()) };
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -2168,6 +2315,30 @@ export const ClientMessage: MessageFns<ClientMessage> = {
             $case: "saveCharacterRequest",
             value: SaveCharacterRequest.fromPartial(object.payload.value),
           };
+        }
+        break;
+      }
+      case "shopOpenRequest": {
+        if (object.payload?.value !== undefined && object.payload?.value !== null) {
+          message.payload = { $case: "shopOpenRequest", value: ShopOpenRequest.fromPartial(object.payload.value) };
+        }
+        break;
+      }
+      case "shopBuyRequest": {
+        if (object.payload?.value !== undefined && object.payload?.value !== null) {
+          message.payload = { $case: "shopBuyRequest", value: ShopBuyRequest.fromPartial(object.payload.value) };
+        }
+        break;
+      }
+      case "shopSellRequest": {
+        if (object.payload?.value !== undefined && object.payload?.value !== null) {
+          message.payload = { $case: "shopSellRequest", value: ShopSellRequest.fromPartial(object.payload.value) };
+        }
+        break;
+      }
+      case "shopCloseRequest": {
+        if (object.payload?.value !== undefined && object.payload?.value !== null) {
+          message.payload = { $case: "shopCloseRequest", value: ShopCloseRequest.fromPartial(object.payload.value) };
         }
         break;
       }
@@ -6293,6 +6464,15 @@ export const ServerMessage: MessageFns<ServerMessage> = {
       case "levelUp":
         LevelUp.encode(message.payload.value, writer.uint32(538).fork()).join();
         break;
+      case "adenaUpdated":
+        AdenaUpdated.encode(message.payload.value, writer.uint32(546).fork()).join();
+        break;
+      case "shopOpened":
+        ShopOpened.encode(message.payload.value, writer.uint32(554).fork()).join();
+        break;
+      case "shopTransactionResult":
+        ShopTransactionResult.encode(message.payload.value, writer.uint32(562).fork()).join();
+        break;
     }
     return writer;
   },
@@ -6911,6 +7091,33 @@ export const ServerMessage: MessageFns<ServerMessage> = {
             message.payload = { $case: "levelUp", value: LevelUp.decode(reader, reader.uint32()) };
             continue;
           }
+          case 68: {
+            if (tag !== 546) {
+              break;
+            }
+
+            message.payload = { $case: "adenaUpdated", value: AdenaUpdated.decode(reader, reader.uint32()) };
+            continue;
+          }
+          case 69: {
+            if (tag !== 554) {
+              break;
+            }
+
+            message.payload = { $case: "shopOpened", value: ShopOpened.decode(reader, reader.uint32()) };
+            continue;
+          }
+          case 70: {
+            if (tag !== 562) {
+              break;
+            }
+
+            message.payload = {
+              $case: "shopTransactionResult",
+              value: ShopTransactionResult.decode(reader, reader.uint32()),
+            };
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -7397,6 +7604,27 @@ export const ServerMessage: MessageFns<ServerMessage> = {
       case "levelUp": {
         if (object.payload?.value !== undefined && object.payload?.value !== null) {
           message.payload = { $case: "levelUp", value: LevelUp.fromPartial(object.payload.value) };
+        }
+        break;
+      }
+      case "adenaUpdated": {
+        if (object.payload?.value !== undefined && object.payload?.value !== null) {
+          message.payload = { $case: "adenaUpdated", value: AdenaUpdated.fromPartial(object.payload.value) };
+        }
+        break;
+      }
+      case "shopOpened": {
+        if (object.payload?.value !== undefined && object.payload?.value !== null) {
+          message.payload = { $case: "shopOpened", value: ShopOpened.fromPartial(object.payload.value) };
+        }
+        break;
+      }
+      case "shopTransactionResult": {
+        if (object.payload?.value !== undefined && object.payload?.value !== null) {
+          message.payload = {
+            $case: "shopTransactionResult",
+            value: ShopTransactionResult.fromPartial(object.payload.value),
+          };
         }
         break;
       }
@@ -8844,6 +9072,7 @@ function createBaseInitialState(): InitialState {
     maxMp: 0,
     defense: 0,
     damageReductionPercent: 0,
+    adena: 0n,
   };
 }
 
@@ -8953,6 +9182,12 @@ export const InitialState: MessageFns<InitialState> = {
     }
     if (message.damageReductionPercent !== 0) {
       writer.uint32(272).int32(message.damageReductionPercent);
+    }
+    if (message.adena !== 0n) {
+      if (BigInt.asIntN(64, message.adena) !== message.adena) {
+        throw new globalThis.Error("value provided for field message.adena of type int64 too large");
+      }
+      writer.uint32(280).int64(message.adena);
     }
     return writer;
   },
@@ -9242,6 +9477,14 @@ export const InitialState: MessageFns<InitialState> = {
             message.damageReductionPercent = reader.int32();
             continue;
           }
+          case 35: {
+            if (tag !== 280) {
+              break;
+            }
+
+            message.adena = reader.int64() as bigint;
+            continue;
+          }
         }
         if ((tag & 7) === 4 || tag === 0) {
           break;
@@ -9293,6 +9536,7 @@ export const InitialState: MessageFns<InitialState> = {
     message.maxMp = object.maxMp ?? 0;
     message.defense = object.defense ?? 0;
     message.damageReductionPercent = object.damageReductionPercent ?? 0;
+    message.adena = (object.adena !== undefined && object.adena !== null) ? BigInt(object.adena) : 0n;
     return message;
   },
 };
@@ -14219,6 +14463,789 @@ export const NpcInRange: MessageFns<NpcInRange> = {
     message.x = object.x ?? 0;
     message.y = object.y ?? 0;
     message.direction = object.direction ?? 0;
+    return message;
+  },
+};
+
+function createBaseShopOpenRequest(): ShopOpenRequest {
+  return { npcId: 0n };
+}
+
+export const ShopOpenRequest: MessageFns<ShopOpenRequest> = {
+  encode(message: ShopOpenRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.npcId !== 0n) {
+      if (BigInt.asIntN(64, message.npcId) !== message.npcId) {
+        throw new globalThis.Error("value provided for field message.npcId of type int64 too large");
+      }
+      writer.uint32(8).int64(message.npcId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ShopOpenRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseShopOpenRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.npcId = reader.int64() as bigint;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ShopOpenRequest>, I>>(base?: I): ShopOpenRequest {
+    return ShopOpenRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ShopOpenRequest>, I>>(object: I): ShopOpenRequest {
+    const message = createBaseShopOpenRequest();
+    message.npcId = (object.npcId !== undefined && object.npcId !== null) ? BigInt(object.npcId) : 0n;
+    return message;
+  },
+};
+
+function createBaseShopBuyRequest(): ShopBuyRequest {
+  return { npcId: 0n, itemId: 0, quantity: 0, requestId: "" };
+}
+
+export const ShopBuyRequest: MessageFns<ShopBuyRequest> = {
+  encode(message: ShopBuyRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.npcId !== 0n) {
+      if (BigInt.asIntN(64, message.npcId) !== message.npcId) {
+        throw new globalThis.Error("value provided for field message.npcId of type int64 too large");
+      }
+      writer.uint32(8).int64(message.npcId);
+    }
+    if (message.itemId !== 0) {
+      writer.uint32(16).int32(message.itemId);
+    }
+    if (message.quantity !== 0) {
+      writer.uint32(24).int32(message.quantity);
+    }
+    if (message.requestId !== "") {
+      writer.uint32(34).string(message.requestId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ShopBuyRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseShopBuyRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.npcId = reader.int64() as bigint;
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.itemId = reader.int32();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.quantity = reader.int32();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.requestId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ShopBuyRequest>, I>>(base?: I): ShopBuyRequest {
+    return ShopBuyRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ShopBuyRequest>, I>>(object: I): ShopBuyRequest {
+    const message = createBaseShopBuyRequest();
+    message.npcId = (object.npcId !== undefined && object.npcId !== null) ? BigInt(object.npcId) : 0n;
+    message.itemId = object.itemId ?? 0;
+    message.quantity = object.quantity ?? 0;
+    message.requestId = object.requestId ?? "";
+    return message;
+  },
+};
+
+function createBaseShopSellRequest(): ShopSellRequest {
+  return { npcId: 0n, itemUid: 0n, quantity: 0, requestId: "" };
+}
+
+export const ShopSellRequest: MessageFns<ShopSellRequest> = {
+  encode(message: ShopSellRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.npcId !== 0n) {
+      if (BigInt.asIntN(64, message.npcId) !== message.npcId) {
+        throw new globalThis.Error("value provided for field message.npcId of type int64 too large");
+      }
+      writer.uint32(8).int64(message.npcId);
+    }
+    if (message.itemUid !== 0n) {
+      if (BigInt.asIntN(64, message.itemUid) !== message.itemUid) {
+        throw new globalThis.Error("value provided for field message.itemUid of type int64 too large");
+      }
+      writer.uint32(16).int64(message.itemUid);
+    }
+    if (message.quantity !== 0) {
+      writer.uint32(24).int32(message.quantity);
+    }
+    if (message.requestId !== "") {
+      writer.uint32(34).string(message.requestId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ShopSellRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseShopSellRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.npcId = reader.int64() as bigint;
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.itemUid = reader.int64() as bigint;
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.quantity = reader.int32();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.requestId = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ShopSellRequest>, I>>(base?: I): ShopSellRequest {
+    return ShopSellRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ShopSellRequest>, I>>(object: I): ShopSellRequest {
+    const message = createBaseShopSellRequest();
+    message.npcId = (object.npcId !== undefined && object.npcId !== null) ? BigInt(object.npcId) : 0n;
+    message.itemUid = (object.itemUid !== undefined && object.itemUid !== null) ? BigInt(object.itemUid) : 0n;
+    message.quantity = object.quantity ?? 0;
+    message.requestId = object.requestId ?? "";
+    return message;
+  },
+};
+
+function createBaseShopCloseRequest(): ShopCloseRequest {
+  return { npcId: 0n };
+}
+
+export const ShopCloseRequest: MessageFns<ShopCloseRequest> = {
+  encode(message: ShopCloseRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.npcId !== 0n) {
+      if (BigInt.asIntN(64, message.npcId) !== message.npcId) {
+        throw new globalThis.Error("value provided for field message.npcId of type int64 too large");
+      }
+      writer.uint32(8).int64(message.npcId);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ShopCloseRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseShopCloseRequest();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.npcId = reader.int64() as bigint;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ShopCloseRequest>, I>>(base?: I): ShopCloseRequest {
+    return ShopCloseRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ShopCloseRequest>, I>>(object: I): ShopCloseRequest {
+    const message = createBaseShopCloseRequest();
+    message.npcId = (object.npcId !== undefined && object.npcId !== null) ? BigInt(object.npcId) : 0n;
+    return message;
+  },
+};
+
+function createBaseShopItemEntry(): ShopItemEntry {
+  return { itemId: 0, name: "", buyPrice: 0n, sellPrice: 0n, ownedQuantity: 0 };
+}
+
+export const ShopItemEntry: MessageFns<ShopItemEntry> = {
+  encode(message: ShopItemEntry, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.itemId !== 0) {
+      writer.uint32(8).int32(message.itemId);
+    }
+    if (message.name !== "") {
+      writer.uint32(18).string(message.name);
+    }
+    if (message.buyPrice !== 0n) {
+      if (BigInt.asIntN(64, message.buyPrice) !== message.buyPrice) {
+        throw new globalThis.Error("value provided for field message.buyPrice of type int64 too large");
+      }
+      writer.uint32(24).int64(message.buyPrice);
+    }
+    if (message.sellPrice !== 0n) {
+      if (BigInt.asIntN(64, message.sellPrice) !== message.sellPrice) {
+        throw new globalThis.Error("value provided for field message.sellPrice of type int64 too large");
+      }
+      writer.uint32(32).int64(message.sellPrice);
+    }
+    if (message.ownedQuantity !== 0) {
+      writer.uint32(40).int32(message.ownedQuantity);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ShopItemEntry {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseShopItemEntry();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.itemId = reader.int32();
+            continue;
+          }
+          case 2: {
+            if (tag !== 18) {
+              break;
+            }
+
+            message.name = reader.string();
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.buyPrice = reader.int64() as bigint;
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.sellPrice = reader.int64() as bigint;
+            continue;
+          }
+          case 5: {
+            if (tag !== 40) {
+              break;
+            }
+
+            message.ownedQuantity = reader.int32();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ShopItemEntry>, I>>(base?: I): ShopItemEntry {
+    return ShopItemEntry.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ShopItemEntry>, I>>(object: I): ShopItemEntry {
+    const message = createBaseShopItemEntry();
+    message.itemId = object.itemId ?? 0;
+    message.name = object.name ?? "";
+    message.buyPrice = (object.buyPrice !== undefined && object.buyPrice !== null) ? BigInt(object.buyPrice) : 0n;
+    message.sellPrice = (object.sellPrice !== undefined && object.sellPrice !== null) ? BigInt(object.sellPrice) : 0n;
+    message.ownedQuantity = object.ownedQuantity ?? 0;
+    return message;
+  },
+};
+
+function createBaseShopOpened(): ShopOpened {
+  return { npcId: 0n, catalogNpcId: 0, shopId: "", shopName: "", items: [], adena: 0n };
+}
+
+export const ShopOpened: MessageFns<ShopOpened> = {
+  encode(message: ShopOpened, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.npcId !== 0n) {
+      if (BigInt.asIntN(64, message.npcId) !== message.npcId) {
+        throw new globalThis.Error("value provided for field message.npcId of type int64 too large");
+      }
+      writer.uint32(8).int64(message.npcId);
+    }
+    if (message.catalogNpcId !== 0) {
+      writer.uint32(16).int32(message.catalogNpcId);
+    }
+    if (message.shopId !== "") {
+      writer.uint32(26).string(message.shopId);
+    }
+    if (message.shopName !== "") {
+      writer.uint32(34).string(message.shopName);
+    }
+    for (const v of message.items) {
+      ShopItemEntry.encode(v!, writer.uint32(42).fork()).join();
+    }
+    if (message.adena !== 0n) {
+      if (BigInt.asIntN(64, message.adena) !== message.adena) {
+        throw new globalThis.Error("value provided for field message.adena of type int64 too large");
+      }
+      writer.uint32(48).int64(message.adena);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ShopOpened {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseShopOpened();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.npcId = reader.int64() as bigint;
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.catalogNpcId = reader.int32();
+            continue;
+          }
+          case 3: {
+            if (tag !== 26) {
+              break;
+            }
+
+            message.shopId = reader.string();
+            continue;
+          }
+          case 4: {
+            if (tag !== 34) {
+              break;
+            }
+
+            message.shopName = reader.string();
+            continue;
+          }
+          case 5: {
+            if (tag !== 42) {
+              break;
+            }
+
+            message.items.push(ShopItemEntry.decode(reader, reader.uint32()));
+            continue;
+          }
+          case 6: {
+            if (tag !== 48) {
+              break;
+            }
+
+            message.adena = reader.int64() as bigint;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ShopOpened>, I>>(base?: I): ShopOpened {
+    return ShopOpened.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ShopOpened>, I>>(object: I): ShopOpened {
+    const message = createBaseShopOpened();
+    message.npcId = (object.npcId !== undefined && object.npcId !== null) ? BigInt(object.npcId) : 0n;
+    message.catalogNpcId = object.catalogNpcId ?? 0;
+    message.shopId = object.shopId ?? "";
+    message.shopName = object.shopName ?? "";
+    message.items = object.items?.map((e) => ShopItemEntry.fromPartial(e)) || [];
+    message.adena = (object.adena !== undefined && object.adena !== null) ? BigInt(object.adena) : 0n;
+    return message;
+  },
+};
+
+function createBaseShopTransactionResult(): ShopTransactionResult {
+  return {
+    requestId: "",
+    outcome: 0,
+    isSale: false,
+    itemId: 0,
+    itemUid: 0n,
+    quantity: 0,
+    unitPrice: 0n,
+    totalPrice: 0n,
+    adena: 0n,
+    message: "",
+  };
+}
+
+export const ShopTransactionResult: MessageFns<ShopTransactionResult> = {
+  encode(message: ShopTransactionResult, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.requestId !== "") {
+      writer.uint32(10).string(message.requestId);
+    }
+    if (message.outcome !== 0) {
+      writer.uint32(16).int32(message.outcome);
+    }
+    if (message.isSale !== false) {
+      writer.uint32(24).bool(message.isSale);
+    }
+    if (message.itemId !== 0) {
+      writer.uint32(32).int32(message.itemId);
+    }
+    if (message.itemUid !== 0n) {
+      if (BigInt.asIntN(64, message.itemUid) !== message.itemUid) {
+        throw new globalThis.Error("value provided for field message.itemUid of type int64 too large");
+      }
+      writer.uint32(40).int64(message.itemUid);
+    }
+    if (message.quantity !== 0) {
+      writer.uint32(48).int32(message.quantity);
+    }
+    if (message.unitPrice !== 0n) {
+      if (BigInt.asIntN(64, message.unitPrice) !== message.unitPrice) {
+        throw new globalThis.Error("value provided for field message.unitPrice of type int64 too large");
+      }
+      writer.uint32(56).int64(message.unitPrice);
+    }
+    if (message.totalPrice !== 0n) {
+      if (BigInt.asIntN(64, message.totalPrice) !== message.totalPrice) {
+        throw new globalThis.Error("value provided for field message.totalPrice of type int64 too large");
+      }
+      writer.uint32(64).int64(message.totalPrice);
+    }
+    if (message.adena !== 0n) {
+      if (BigInt.asIntN(64, message.adena) !== message.adena) {
+        throw new globalThis.Error("value provided for field message.adena of type int64 too large");
+      }
+      writer.uint32(72).int64(message.adena);
+    }
+    if (message.message !== "") {
+      writer.uint32(82).string(message.message);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): ShopTransactionResult {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseShopTransactionResult();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 10) {
+              break;
+            }
+
+            message.requestId = reader.string();
+            continue;
+          }
+          case 2: {
+            if (tag !== 16) {
+              break;
+            }
+
+            message.outcome = reader.int32() as any;
+            continue;
+          }
+          case 3: {
+            if (tag !== 24) {
+              break;
+            }
+
+            message.isSale = reader.bool();
+            continue;
+          }
+          case 4: {
+            if (tag !== 32) {
+              break;
+            }
+
+            message.itemId = reader.int32();
+            continue;
+          }
+          case 5: {
+            if (tag !== 40) {
+              break;
+            }
+
+            message.itemUid = reader.int64() as bigint;
+            continue;
+          }
+          case 6: {
+            if (tag !== 48) {
+              break;
+            }
+
+            message.quantity = reader.int32();
+            continue;
+          }
+          case 7: {
+            if (tag !== 56) {
+              break;
+            }
+
+            message.unitPrice = reader.int64() as bigint;
+            continue;
+          }
+          case 8: {
+            if (tag !== 64) {
+              break;
+            }
+
+            message.totalPrice = reader.int64() as bigint;
+            continue;
+          }
+          case 9: {
+            if (tag !== 72) {
+              break;
+            }
+
+            message.adena = reader.int64() as bigint;
+            continue;
+          }
+          case 10: {
+            if (tag !== 82) {
+              break;
+            }
+
+            message.message = reader.string();
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<ShopTransactionResult>, I>>(base?: I): ShopTransactionResult {
+    return ShopTransactionResult.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<ShopTransactionResult>, I>>(object: I): ShopTransactionResult {
+    const message = createBaseShopTransactionResult();
+    message.requestId = object.requestId ?? "";
+    message.outcome = object.outcome ?? 0;
+    message.isSale = object.isSale ?? false;
+    message.itemId = object.itemId ?? 0;
+    message.itemUid = (object.itemUid !== undefined && object.itemUid !== null) ? BigInt(object.itemUid) : 0n;
+    message.quantity = object.quantity ?? 0;
+    message.unitPrice = (object.unitPrice !== undefined && object.unitPrice !== null) ? BigInt(object.unitPrice) : 0n;
+    message.totalPrice = (object.totalPrice !== undefined && object.totalPrice !== null)
+      ? BigInt(object.totalPrice)
+      : 0n;
+    message.adena = (object.adena !== undefined && object.adena !== null) ? BigInt(object.adena) : 0n;
+    message.message = object.message ?? "";
+    return message;
+  },
+};
+
+function createBaseAdenaUpdated(): AdenaUpdated {
+  return { adena: 0n };
+}
+
+export const AdenaUpdated: MessageFns<AdenaUpdated> = {
+  encode(message: AdenaUpdated, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.adena !== 0n) {
+      if (BigInt.asIntN(64, message.adena) !== message.adena) {
+        throw new globalThis.Error("value provided for field message.adena of type int64 too large");
+      }
+      writer.uint32(8).int64(message.adena);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): AdenaUpdated {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const previousRecursionDepth = (reader as any).__tsProtoDecodeDepth ?? 0;
+    if (previousRecursionDepth >= 100) {
+      throw new globalThis.Error("protobuf decode recursion limit exceeded");
+    }
+    (reader as any).__tsProtoDecodeDepth = previousRecursionDepth + 1;
+    try {
+      const end = length === undefined ? reader.len : reader.pos + length;
+      const message = createBaseAdenaUpdated();
+      while (reader.pos < end) {
+        const tag = reader.uint32();
+        switch (tag >>> 3) {
+          case 1: {
+            if (tag !== 8) {
+              break;
+            }
+
+            message.adena = reader.int64() as bigint;
+            continue;
+          }
+        }
+        if ((tag & 7) === 4 || tag === 0) {
+          break;
+        }
+        reader.skip(tag & 7);
+      }
+      return message;
+    } finally {
+      (reader as any).__tsProtoDecodeDepth = previousRecursionDepth;
+    }
+  },
+
+  create<I extends Exact<DeepPartial<AdenaUpdated>, I>>(base?: I): AdenaUpdated {
+    return AdenaUpdated.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<AdenaUpdated>, I>>(object: I): AdenaUpdated {
+    const message = createBaseAdenaUpdated();
+    message.adena = (object.adena !== undefined && object.adena !== null) ? BigInt(object.adena) : 0n;
     return message;
   },
 };

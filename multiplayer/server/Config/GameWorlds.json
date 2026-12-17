@@ -86,6 +86,7 @@
     "map": "aresden",
     "music": "aresden.mp3",
     "workerThread": 0,
+    "npcs": [{ "npcId": 0, "x": 153, "y": 147, "direction": 6 }],
     "dwellAreas": [
       {
         "monsterId": 1,
@@ -164,6 +165,7 @@
     "map": "elvine",
     "music": "elvine.mp3",
     "workerThread": 0,
+    "npcs": [{ "npcId": 0, "x": 152, "y": 152, "direction": 7 }],
     "dwellAreas": [
       {
         "monsterId": 1,

@@ -86,8 +86,10 @@ public class GameWorldPlayer : GameWorldActionableEntity {
     private int? requestedSpellId;
     /// <summary>Unix ms when the last accepted <see cref="Mmorpg.Network.SpellCastStartRequest"/> was processed; used for cast-request interval checks.</summary>
     private long? lastSpellCastStartMs;
-    /// <summary>Per-player authoritative bag and equipment state; persisted across logout and world transfer.</summary>
+    /// <summary>Server-authoritative bag and equipment state; persisted across logout and world transfer.</summary>
     private readonly InventoryManager inventoryManager;
+    /// <summary>Phase 3-1: answers to shop requests already applied for this character, keyed by the client's request id.</summary>
+    private readonly ShopRequestLedger shopLedger = new();
     /// <summary>0 = male, 1 = female; matches <see cref="Mmorpg.Network.PlayerGender"/>.</summary>
     private int genderValue;
     /// <summary>0 = light, 1 = tanned, 2 = dark; matches <see cref="Mmorpg.Network.PlayerSkinColor"/>.</summary>
@@ -102,6 +104,12 @@ public class GameWorldPlayer : GameWorldActionableEntity {
     private bool adminRejectionNotified;
     /// <summary>Monotonic counter bumped whenever state a save must persist changes (Phase 2-4 auto-save dirty tracking).</summary>
     private long saveRevision;
+    /// <summary>
+    /// Phase 3-1 money held by this character. Only the server writes it (<see cref="SetAdena"/>, <see cref="TryAddAdena"/>
+    /// and <see cref="TrySpendAdena"/>, which enforce the non-negative and non-overflowing bounds), and no client packet
+    /// carries an amount the server accepts.
+    /// </summary>
+    private long adena = Server.Economy.Adena.StartingBalance;
     /// <summary>Optional server callback invoked when <see cref="MarkStateDirty"/> runs, so the auto-save loop learns of the event promptly.</summary>
     private readonly Action<Guid>? stateDirtyNotification;
     /// <summary>Server time of the last damage this player dealt or took; null until the first combat action (Phase 2-4 MP regen).</summary>
@@ -139,6 +147,8 @@ public class GameWorldPlayer : GameWorldActionableEntity {
     public bool IsMaxLevel => level >= Server.Leveling.LevelRules.MaxLevel;
     /// <summary>Counter bumped on every change a save must persist; lets tests and the auto-save loop see dirty state.</summary>
     public long SaveRevision => saveRevision;
+    /// <summary>Adena (money) held by this character; always 0..<see cref="Server.Economy.Adena.MaxBalance"/>.</summary>
+    public long Adena => adena;
     /// <summary>True when <see cref="hp"/> is below 1 (lethal threshold).</summary>
     public bool IsDead => hp < 1;
     public bool Disconnected { get; private set; }
@@ -197,6 +207,25 @@ public class GameWorldPlayer : GameWorldActionableEntity {
     public bool AllowDashAttack => allowDashAttack;
     public int? RequestedSpellId => requestedSpellId;
     public InventoryManager InventoryManager => inventoryManager;
+
+    /// <summary>Shop answers already produced for this character (idempotency ledger), touched only on the world thread.</summary>
+    public ShopRequestLedger ShopLedger => shopLedger;
+
+    /// <summary>
+    /// NPC instance whose shop window this character has open; a purchase or sale must name the same instance. Cleared
+    /// when the window is closed or the connection drops.
+    /// </summary>
+    public long? OpenShopNpcId { get; private set; }
+
+    /// <summary>Records that the shop window of <paramref name="npcId"/> is open for this character.</summary>
+    public void OpenShop(long npcId) {
+        OpenShopNpcId = npcId;
+    }
+
+    /// <summary>Forgets the open shop window.</summary>
+    public void CloseShop() {
+        OpenShopNpcId = null;
+    }
 
     /// <summary>0 = male, 1 = female; matches <see cref="Mmorpg.Network.PlayerGender"/>.</summary>
     public int GenderValue => genderValue;
@@ -289,6 +318,7 @@ public class GameWorldPlayer : GameWorldActionableEntity {
         sendMessage = null;
         requestDisconnect = null;
         Disconnected = true;
+        CloseShop();
         ClearPlayersInRange();
         ResetConnectionState();
     }
@@ -414,6 +444,49 @@ public class GameWorldPlayer : GameWorldActionableEntity {
         stateDirtyNotification?.Invoke(SessionId);
     }
 
+    /// <summary>
+    /// Replaces the adena balance with a clamped value and marks the character dirty. Returns <see langword="true"/> when
+    /// the stored balance actually changed.
+    /// </summary>
+    public bool SetAdena(long value) {
+        var clamped = Server.Economy.Adena.Clamp(value);
+        if (clamped == adena) {
+            return false;
+        }
+
+        adena = clamped;
+        MarkStateDirty();
+        return true;
+    }
+
+    /// <summary>
+    /// Adds adena (a sale payout) without overflowing. Returns <see langword="false"/> and changes nothing when
+    /// <paramref name="delta"/> is not positive or the balance is already at the cap.
+    /// </summary>
+    public bool TryAddAdena(long delta) {
+        if (!Server.Economy.Adena.TryAdd(adena, delta, out var updated) || updated == adena) {
+            return false;
+        }
+
+        adena = updated;
+        MarkStateDirty();
+        return true;
+    }
+
+    /// <summary>
+    /// Spends adena (a purchase charge) only when the balance can pay the whole amount; otherwise the balance is
+    /// untouched. Returns <see langword="true"/> when the balance changed.
+    /// </summary>
+    public bool TrySpendAdena(long cost) {
+        if (!Server.Economy.Adena.TrySpend(adena, cost, out var updated)) {
+            return false;
+        }
+
+        adena = updated;
+        MarkStateDirty();
+        return true;
+    }
+
     /// <summary>Records that this player dealt or took damage at <paramref name="nowUtc"/> (combat state for MP regeneration).</summary>
     public void RecordCombatActivity(DateTimeOffset nowUtc) {
         lastCombatActivityUtc = nowUtc;
@@ -523,6 +596,9 @@ public class GameWorldPlayer : GameWorldActionableEntity {
         if (!string.IsNullOrWhiteSpace(state.CharacterName)) {
             SetCharacterName(state.CharacterName);
         }
+        // Phase 3-1: a save written before the shop existed has no Adena, which loads as 0; a hand-edited value is
+        // clamped into the legal range instead of being trusted.
+        adena = Server.Economy.Adena.Clamp(state.Adena ?? Server.Economy.Adena.StartingBalance);
     }
 
     /// <summary>Captures the current world-backed player settings and location for persistence.</summary>
@@ -554,7 +630,8 @@ public class GameWorldPlayer : GameWorldActionableEntity {
             Exp: experience,
             Hp: hp,
             Mp: mp,
-            DamageOverride: damageOverride);
+            DamageOverride: damageOverride,
+            Adena: adena);
     }
 
     /// <summary>

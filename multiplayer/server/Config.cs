@@ -43,6 +43,19 @@ public static class Config {
     /// <summary>Largest accepted automatic-save interval in seconds (Phase 2-4).</summary>
     public const int MaxAutoSaveIntervalSeconds = 3600;
 
+    /// <summary>
+    /// Largest accepted price for one shop row (Phase 3-1), in adena. A single unit of any catalog item costs far less
+    /// than this; the bound exists so a typo (an extra zero, a misplaced exponent) fails at startup instead of
+    /// silently making an item unbuyable or a sale a jackpot.
+    /// </summary>
+    public const long MaxShopPrice = 1_000_000_000L;
+
+    /// <summary>
+    /// Largest quantity one purchase or sale request may name (Phase 3-1). Above this the request is refused as an
+    /// invalid quantity before any item or coin moves; the bag's own stack limit still applies on top.
+    /// </summary>
+    public const int MaxShopTransactionQuantity = 9_999;
+
     /// <summary>Deserializer options shared by all config file loads.</summary>
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
 
@@ -77,6 +90,10 @@ public static class Config {
     public static Task<NpcConfig[]> LoadNpcsConfig() =>
         LoadJsonAsync<NpcConfig[]>("NPCs.json", "npcs");
 
+    /// <summary>Reads <c>Config/Shops.json</c>, the NPC shop catalog (Phase 3-1).</summary>
+    public static Task<ShopConfig[]> LoadShopsConfig() =>
+        LoadJsonAsync<ShopConfig[]>("Shops.json", "shops");
+
     /// <summary>Validates NPC catalog entries and builds id lookup for summon and <see cref="Mmorpg.Network.InitialState"/> directory.</summary>
     public static IReadOnlyDictionary<int, NpcConfig> BuildNpcCatalog(NpcConfig[] npcs) {
         ArgumentNullException.ThrowIfNull(npcs);
@@ -103,6 +120,82 @@ public static class Config {
         }
 
         return npcs.ToDictionary(n => n.Id);
+    }
+
+    /// <summary>
+    /// Validates <c>Config/Shops.json</c> (Phase 3-1) and resolves the two lookups the world needs: shops by id, and the
+    /// shop each NPC catalog id opens.
+    /// </summary>
+    /// <remarks>
+    /// Everything a shop references is checked before any world starts, so a bad price file fails the boot instead of
+    /// turning into a runtime "the window is empty" or an item nobody can sell. Rows additionally prove they resolve to a
+    /// real item and carry at least one non-zero price.
+    /// </remarks>
+    public static ShopCatalog BuildShopCatalog(
+        ShopConfig[] shops,
+        IReadOnlyDictionary<int, ItemConfig> itemsById,
+        IReadOnlyDictionary<int, NpcConfig> npcsById) {
+        ArgumentNullException.ThrowIfNull(shops);
+        ArgumentNullException.ThrowIfNull(itemsById);
+        ArgumentNullException.ThrowIfNull(npcsById);
+
+        var shopsById = new Dictionary<string, ShopConfig>(StringComparer.Ordinal);
+        var shopsByNpcCatalogId = new Dictionary<int, ShopConfig>();
+        var rowsByShopAndItem = new Dictionary<(string ShopId, int ItemId), ShopItemConfig>();
+        for (var i = 0; i < shops.Length; i++) {
+            var shop = shops[i];
+            if (string.IsNullOrWhiteSpace(shop.Id)) {
+                throw new InvalidOperationException($"Shops.json entry at index {i} has an empty id.");
+            }
+            if (string.IsNullOrWhiteSpace(shop.Name)) {
+                throw new InvalidOperationException($"Shops.json shop '{shop.Id}' has an empty name.");
+            }
+            if (!shopsById.TryAdd(shop.Id, shop)) {
+                throw new InvalidOperationException($"Duplicate shop id '{shop.Id}' in Shops.json.");
+            }
+            if (shop.NpcCatalogIds is null || shop.NpcCatalogIds.Length == 0) {
+                throw new InvalidOperationException($"Shops.json shop '{shop.Id}' names no NPC (npcCatalogIds is empty).");
+            }
+            if (shop.Items is null || shop.Items.Length == 0) {
+                throw new InvalidOperationException($"Shops.json shop '{shop.Id}' has no items.");
+            }
+
+            foreach (var npcCatalogId in shop.NpcCatalogIds) {
+                if (!npcsById.ContainsKey(npcCatalogId)) {
+                    throw new InvalidOperationException(
+                        $"Shops.json shop '{shop.Id}' names npcCatalogId {npcCatalogId}, which is not defined in NPCs.json.");
+                }
+                if (!shopsByNpcCatalogId.TryAdd(npcCatalogId, shop)) {
+                    throw new InvalidOperationException(
+                        $"NPC catalog id {npcCatalogId} opens more than one shop in Shops.json.");
+                }
+            }
+
+            foreach (var item in shop.Items) {
+                if (!itemsById.TryGetValue(item.ItemId, out var itemDef)) {
+                    throw new InvalidOperationException(
+                        $"Shops.json shop '{shop.Id}' lists itemId {item.ItemId}, which is not defined in Items.json.");
+                }
+                if (item.BuyPrice < 0 || item.BuyPrice > MaxShopPrice) {
+                    throw new InvalidOperationException(
+                        $"Shops.json shop '{shop.Id}' item {item.ItemId} ({itemDef.Name}) has buyPrice {item.BuyPrice}; expected 0..{MaxShopPrice}.");
+                }
+                if (item.SellPrice < 0 || item.SellPrice > MaxShopPrice) {
+                    throw new InvalidOperationException(
+                        $"Shops.json shop '{shop.Id}' item {item.ItemId} ({itemDef.Name}) has sellPrice {item.SellPrice}; expected 0..{MaxShopPrice}.");
+                }
+                if (item.BuyPrice == 0 && item.SellPrice == 0) {
+                    throw new InvalidOperationException(
+                        $"Shops.json shop '{shop.Id}' item {item.ItemId} ({itemDef.Name}) has neither a buyPrice nor a sellPrice.");
+                }
+                if (!rowsByShopAndItem.TryAdd((shop.Id, item.ItemId), item)) {
+                    throw new InvalidOperationException(
+                        $"Shops.json shop '{shop.Id}' lists item {item.ItemId} twice.");
+                }
+            }
+        }
+
+        return new ShopCatalog(shopsById, shopsByNpcCatalogId, rowsByShopAndItem);
     }
 
     /// <summary>Validates monster entries and builds sprite and numeric-id lookup tables used by summon and dwell spawning.</summary>
@@ -1433,6 +1526,35 @@ public record ManaRegenConfig(
 /// <summary>Shape of <c>Config/Levels.json</c>: the fixed experience table (Phase 2-1).</summary>
 /// <remarks><see cref="ExpToNext"/> holds one row per level from 1 to <see cref="MaxLevel"/>; the last row is 0 because max level has no next level.</remarks>
 public record LevelTableConfig(int MaxLevel, int[] ExpToNext);
+
+/// <summary>
+/// One purchasable/sellable row of a shop (Phase 3-1); JSON <c>items</c> in <c>Config/Shops.json</c>.
+/// </summary>
+/// <param name="ItemId">Catalog id from <c>Items.json</c>.</param>
+/// <param name="BuyPrice">Adena the player pays for one unit; 0 means the shop does not sell this item.</param>
+/// <param name="SellPrice">Adena the shop pays for one unit; 0 means the shop does not buy this item back.</param>
+public record ShopItemConfig(int ItemId, long BuyPrice = 0, long SellPrice = 0);
+
+/// <summary>
+/// One NPC shop (Phase 3-1); one row of <c>Config/Shops.json</c>.
+/// </summary>
+/// <param name="Id">Stable shop id used in logs and in <c>ShopOpened</c>.</param>
+/// <param name="Name">Display name of the window.</param>
+/// <param name="NpcCatalogIds">NPC catalog ids (from <c>NPCs.json</c>) whose placed instances open this shop. A catalog id belongs to at most one shop.</param>
+/// <param name="Items">What the shop sells and buys, with the price per unit.</param>
+public record ShopConfig(string Id, string Name, int[] NpcCatalogIds, ShopItemConfig[] Items);
+
+/// <summary>Resolved shop catalog: shops by id and the shop each NPC catalog id opens.</summary>
+public sealed record ShopCatalog(
+    IReadOnlyDictionary<string, ShopConfig> ShopsById,
+    IReadOnlyDictionary<int, ShopConfig> ShopsByNpcCatalogId,
+    IReadOnlyDictionary<(string ShopId, int ItemId), ShopItemConfig> RowsByShopAndItem) {
+    /// <summary>A world with no shops (tests and maps without a merchant).</summary>
+    public static ShopCatalog Empty { get; } = new(
+        new Dictionary<string, ShopConfig>(StringComparer.Ordinal),
+        new Dictionary<int, ShopConfig>(),
+        new Dictionary<(string ShopId, int ItemId), ShopItemConfig>());
+}
 
 /// <summary>Runtime tuning for networking, visibility, tick rate, spawn, and anti-cheat checks.</summary>
 /// <remarks><see cref="Port"/> and <see cref="BindHost"/> form the HTTP listener address (loopback by default, so a dev server is not exposed to the internet). <see cref="CharsDirectory"/> keeps the development character saves apart from any real player data. <see cref="MonsterDefaults"/> (<see cref="MonsterDefaultsConfig"/>) supplies server-wide monster catalog fallbacks. <see cref="MonsterDefaultsConfig.ChaseMaxDistance"/> when <see langword="null"/> applies no max-follow default for omitted catalog <c>chaseMaxDistance</c>. <see cref="Radius"/> (<see cref="RadiusConfig"/>) defines visibility view radii and camera-bounded spell targets.</remarks>

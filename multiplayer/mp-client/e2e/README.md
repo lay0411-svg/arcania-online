@@ -22,3 +22,21 @@ monsters in view); leave it unset to skip that step. Screenshots and a JSON resu
 
 A real iPhone/Safari device is **not** covered by this script — the mobile section is an emulated viewport and touch
 input only.
+
+## Phase 3-1: NPC shop (`shop_e2e.js`)
+
+Runs the built client against a real server and checks adena, buying and selling through the Shop Keeper:
+
+- desktop: the HUD balance → tap the Shop Keeper → six priced rows → buy 3 Big Red Potions (total shown before the
+  request) → sell 2 Red Potions → Save Character → SQLite holds the new balance and both stacks → reload and the HUD
+  shows the restored balance.
+- mobile: iPhone 13 portrait **390×844** and landscape **844×390** — tap to open, every control inside the viewport
+  (no clipping), and a real touch purchase from the portrait viewport.
+
+```sh
+P31_SCOPE=desktop sh /workspace/work/p31_browser_run.sh   # server + static client + desktop checks
+P31_SCOPE=mobile  sh /workspace/work/p31_browser_run.sh   # portrait + landscape checks
+```
+
+Screenshots and `browser-e2e.json` land in `EVIDENCE_DIR`. The desktop run seeds its character one cell from the shop
+NPC with 5,000 adena and a 3-unit Red Potion stack; the mobile run does the same for its two characters.

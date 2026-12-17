@@ -107,7 +107,7 @@ public static class Inventory {
     }
 
     /// <summary>Maps the settings-level bag rules onto the manager's capacity value.</summary>
-    private static InventoryCapacity ToCapacity(InventoryConfig config) {
+    public static InventoryCapacity ToCapacity(InventoryConfig config) {
         return new InventoryCapacity(config.MaxBagSlots, config.MaxStackQuantity);
     }
 

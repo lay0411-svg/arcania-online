@@ -28,6 +28,7 @@ import { DeathDialog } from './ui/dialogs/DeathDialog';
 import { ConnectingDialog } from './ui/dialogs/ConnectingDialog';
 import { ServerMessageDialog } from './ui/dialogs/ServerMessageDialog';
 import { ChatDialog } from './ui/dialogs/ChatDialog';
+import { ShopDialog } from './ui/dialogs/ShopDialog';
 import { EventBus, type ToastRequestedEvent } from './game/EventBus';
 import { OUT_MAP_LOADED, TOAST_REQUESTED } from './constants/EventNames';
 import { DIALOG_START_X, DIALOG_START_Y } from './Config';
@@ -52,6 +53,7 @@ import { connectingDialogStore } from './ui/store/ConnectingDialog.store';
 import { connectDialogStore } from './ui/store/ConnectDialog.store';
 import { serverMessageDialogStore, setServerMessageDialogOpen } from './ui/store/ServerMessageDialog.store';
 import { chatDialogStore, setChatDialogOpen } from './ui/store/ChatDialog.store';
+import { shopStore } from './ui/store/ShopDialog.store';
 import { useIsMobileViewport } from './ui/hooks/useIsMobileViewport';
 import { isMobileViewport } from './utils/ViewportUtils';
 
@@ -82,6 +84,7 @@ function App()
     const [serverDialogPosition, setServerDialogPosition] = useState(CHILD_DIALOG_POSITION);
     const [performanceDialogPosition, setPerformanceDialogPosition] = useState(CHILD_DIALOG_POSITION);
     const [chatDialogPosition, setChatDialogPosition] = useState(CHILD_DIALOG_POSITION);
+    const [shopDialogPosition] = useState(CHILD_DIALOG_POSITION);
     // Death dialog: initial center (matches dialog size below)
     const [deathDialogPosition, setDeathDialogPosition] = useState(() => {
         if (typeof window === 'undefined') {
@@ -143,6 +146,7 @@ function App()
     const [serverDialogZIndex, setServerDialogZIndex] = useState(10014);
     const [performanceDialogZIndex, setPerformanceDialogZIndex] = useState(10016);
     const [chatDialogZIndex, setChatDialogZIndex] = useState(10019);
+    const [shopDialogZIndex, setShopDialogZIndex] = useState(10020);
     const [deathDialogZIndex, setDeathDialogZIndex] = useState(10013);
     const [connectDialogZIndex, setConnectDialogZIndex] = useState(10018);
     const nextZIndexRef = useRef(10020);
@@ -157,6 +161,7 @@ function App()
     const showEffectDialog = useStore(effectDialogStore, (state) => state.isOpen);
     const showCastDialog = useStore(castDialogStore, (state) => state.isOpen);
     const showInventoryDialog = useStore(inventoryDialogStore, (state) => state.isOpen);
+    const showShopDialog = useStore(shopStore, (state) => state.isOpen);
     const showItemDialog = useStore(itemDialogStore, (state) => state.isOpen);
     const showServerDialog = useStore(serverDialogStore, (state) => state.isOpen);
     const showPerformanceDialog = useStore(performanceDialogStore, (state) => state.isOpen);
@@ -295,6 +300,12 @@ function App()
             bringDialogToFront('inventory-dialog');
         }
     }, [showInventoryDialog]);
+
+    useEffect(() => {
+        if (showShopDialog) {
+            bringDialogToFront('shop-dialog');
+        }
+    }, [showShopDialog]);
 
     useEffect(() => {
         if (showItemDialog) {
@@ -541,6 +552,9 @@ function App()
                 break;
             case 'chat-dialog':
                 setChatDialogZIndex(currentZIndex);
+                break;
+            case 'shop-dialog':
+                setShopDialogZIndex(currentZIndex);
                 break;
             case 'connect-dialog':
                 setConnectDialogZIndex(currentZIndex);
@@ -901,6 +915,14 @@ function App()
                         onClose={() => setPerformanceDialogOpen(false)}
                         zIndex={performanceDialogZIndex}
                         onBringToFront={() => bringDialogToFront('performance-dialog')}
+                    />
+                )}
+
+                {showShopDialog && (
+                    <ShopDialog
+                        position={shopDialogPosition}
+                        zIndex={shopDialogZIndex}
+                        onBringToFront={() => bringDialogToFront('shop-dialog')}
                     />
                 )}
 

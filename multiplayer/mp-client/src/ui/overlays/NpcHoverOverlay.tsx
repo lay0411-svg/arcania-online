@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useStore } from '@tanstack/react-store';
 import { npcHoverOverlayStore } from '../store/NpcHoverOverlay.store';
+import { shopStore } from '../store/ShopDialog.store';
 import { MONSTER_OVERLAY_TRANSPARENCY } from '../../Config';
 import '../rpg-ui.css';
 
@@ -10,6 +11,8 @@ const NPC_LABEL_COLOR = '#6bff8a';
 
 export function NpcHoverOverlay() {
     const npcInfo = useStore(npcHoverOverlayStore, (state) => state.npcInfo);
+    // A name plate left over from the tap that opened the shop would float on top of the window (Phase 3-1).
+    const shopOpen = useStore(shopStore, (state) => state.isOpen);
     const [portalTarget, setPortalTarget] = useState<HTMLElement | undefined>(undefined);
 
     useEffect(() => {
@@ -27,7 +30,7 @@ export function NpcHoverOverlay() {
         return () => document.removeEventListener('fullscreenchange', updatePortalTarget);
     }, []);
 
-    if (!npcInfo || !portalTarget) {
+    if (!npcInfo || !portalTarget || shopOpen) {
         return null;
     }
 

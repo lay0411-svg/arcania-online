@@ -48,6 +48,8 @@ public struct GameWorldRef {
     public IReadOnlyDictionary<int, ItemConfig> ItemsById;
     /// <summary>NPC catalog for <see cref="Mmorpg.Network.InitialState"/> <c>npc_directory</c> (display names; client maps ids to sprites).</summary>
     public IReadOnlyDictionary<int, NpcConfig> NpcsById;
+    /// <summary>NPC shop catalog (Phase 3-1): what each shop NPC sells and buys, and at what price.</summary>
+    public ShopCatalog Shops;
     /// <summary>Spatial index of NPCs for neighborhood queries.</summary>
     public NpcsSpatialGrid NpcSpatialGrid;
     /// <summary>All NPCs on this map keyed by <see cref="GameWorldNPC.NpcId"/>.</summary>
@@ -203,6 +205,9 @@ public sealed class GameWorld : IWorkerWorld {
     /// <summary>Map asset name this world was loaded from (for example <c>aresden</c>).</summary>
     public string MapName => map;
 
+    /// <summary>NPC shop catalog this world serves (Phase 3-1); <see cref="ShopCatalog.Empty"/> when no shop is configured.</summary>
+    public ShopCatalog Shops { get; }
+
     public GameWorld(
         string id,
         string map,
@@ -219,7 +224,8 @@ public sealed class GameWorld : IWorkerWorld {
         IReadOnlyList<GameWorldNpcPlacementConfig>? initialNpcs = null,
         IReadOnlyDictionary<int, MonsterDropEntryConfig[]>? monsterDrops = null,
         IDropRandom? dropRandom = null,
-        TimeProvider? clock = null) {
+        TimeProvider? clock = null,
+        ShopCatalog? shops = null) {
         if (string.IsNullOrWhiteSpace(id)) {
             throw new ArgumentException("Game world id is required.", nameof(id));
         }
@@ -238,6 +244,7 @@ public sealed class GameWorld : IWorkerWorld {
         this.spellsById = spellsById;
         this.itemsById = itemsById;
         this.npcsById = npcsById;
+        this.Shops = shops ?? ShopCatalog.Empty;
         this.monsterDrops = monsterDrops ?? new Dictionary<int, MonsterDropEntryConfig[]>();
         this.dropRandom = dropRandom ?? SystemDropRandom.Shared;
         var incomingQueueSize = settings.GameWorld.IncomingMessagesQueueSize;
@@ -297,6 +304,7 @@ public sealed class GameWorld : IWorkerWorld {
             SpellsById = spellsById,
             ItemsById = itemsById,
             NpcsById = npcsById,
+            Shops = this.Shops,
             PlayerSpatialGrid = playerSpatialGrid,
             MonsterSpatialGrid = monsterSpatialGrid,
             NpcSpatialGrid = npcSpatialGrid,
@@ -832,6 +840,18 @@ public sealed class GameWorld : IWorkerWorld {
                 break;
             case ClientMessage.PayloadOneofCase.WeatherChangeRequest:
                 HandleWeatherChangeRequest(playerConnection, message.Message.WeatherChangeRequest);
+                break;
+            case ClientMessage.PayloadOneofCase.ShopOpenRequest:
+                Shop.HandleShopOpenRequest(gameWorldRef, playerConnection, message.Message.ShopOpenRequest);
+                break;
+            case ClientMessage.PayloadOneofCase.ShopBuyRequest:
+                Shop.HandleShopBuyRequest(gameWorldRef, playerConnection, message.Message.ShopBuyRequest);
+                break;
+            case ClientMessage.PayloadOneofCase.ShopSellRequest:
+                Shop.HandleShopSellRequest(gameWorldRef, playerConnection, message.Message.ShopSellRequest);
+                break;
+            case ClientMessage.PayloadOneofCase.ShopCloseRequest:
+                Shop.HandleShopCloseRequest(playerConnection, message.Message.ShopCloseRequest);
                 break;
             case ClientMessage.PayloadOneofCase.AuthenticateRequest:
                 playerConnection.RequestDisconnect("Authenticate messages are only allowed before joining the game world.");

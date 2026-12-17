@@ -54,7 +54,8 @@ public sealed class WorldRegistry : IDisposable {
         IReadOnlyList<GameWorldNpcPlacementConfig>? initialNpcs = null,
         int? workerThread = null,
         IReadOnlyDictionary<int, MonsterDropEntryConfig[]>? monsterDrops = null,
-        Server.Helpers.IDropRandom? dropRandom = null) {
+        Server.Helpers.IDropRandom? dropRandom = null,
+        ShopCatalog? shops = null) {
         ThrowIfDisposed();
         ArgumentNullException.ThrowIfNull(occupancyTracker);
         ArgumentNullException.ThrowIfNull(monsterCatalog);
@@ -78,7 +79,8 @@ public sealed class WorldRegistry : IDisposable {
             teleportLocs,
             initialNpcs,
             monsterDrops,
-            dropRandom);
+            dropRandom,
+            shops: shops);
         if (!gameWorldsById.TryAdd(id, world)) {
             throw new InvalidOperationException($"A game world with id '{id}' is already registered.");
         }

@@ -539,6 +539,44 @@ export interface LevelUpEventData {
     damageReductionPercent: number;
 }
 
+/** One row of the shop window: an item the NPC sells and/or buys, at the server's price (Phase 3-1). */
+export interface ShopItemEventData {
+    itemId: number;
+    name: string;
+    /** Adena the player pays per unit; 0 means the shop does not sell it. */
+    buyPrice: number;
+    /** Adena the shop pays per unit; 0 means the shop does not buy it. */
+    sellPrice: number;
+    /** Units the player carries when the window opened (bag + equipped). */
+    ownedQuantity: number;
+}
+
+/** The shop window of the NPC the local player tapped; everything here is server-decided. */
+export interface ShopOpenedEventData {
+    npcId: string;
+    catalogNpcId: number;
+    shopId: string;
+    shopName: string;
+    items: ShopItemEventData[];
+    /** The player's adena when the window opened. */
+    adena: number;
+}
+
+/** Outcome of one purchase or sale as decided by the server. */
+export interface ShopTransactionResultEventData {
+    requestId: string;
+    outcome: number;
+    isSale: boolean;
+    itemId: number;
+    itemUid: string;
+    quantity: number;
+    unitPrice: number;
+    totalPrice: number;
+    /** The player's adena after the transaction. */
+    adena: number;
+    message: string;
+}
+
 /** Server sync for another player's attack (melee or bow). */
 export interface PlayerAttackedMonsterEventData {
     playerId: string;

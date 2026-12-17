@@ -1,0 +1,15 @@
+[
+  {
+    "id": "general-store",
+    "name": "General Store",
+    "npcCatalogIds": [0],
+    "items": [
+      { "itemId": 36, "buyPrice": 50, "sellPrice": 20 },
+      { "itemId": 164, "buyPrice": 140, "sellPrice": 55 },
+      { "itemId": 307, "buyPrice": 320, "sellPrice": 125 },
+      { "itemId": 165, "buyPrice": 60, "sellPrice": 24 },
+      { "itemId": 166, "buyPrice": 160, "sellPrice": 64 },
+      { "itemId": 308, "buyPrice": 360, "sellPrice": 145 }
+    ]
+  }
+]

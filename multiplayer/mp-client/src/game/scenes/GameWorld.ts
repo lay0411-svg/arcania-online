@@ -138,6 +138,10 @@ import {
     IN_UI_SUMMON_MONSTER,
     IN_UI_SUMMON_NPC,
     IN_UI_KILL_ALL_NPCS,
+    IN_UI_OPEN_SHOP,
+    IN_UI_CLOSE_SHOP,
+    IN_UI_SHOP_BUY,
+    IN_UI_SHOP_SELL,
     NPC_ENTERED_RANGE_RECEIVED,
     NPCS_LEFT_RANGE_RECEIVED,
     IN_UI_MAKE_SERVER_CELL_OCCUPIED_MODE,
@@ -703,6 +707,20 @@ export class GameWorld extends Scene {
         subscribeSafe('GameWorld', NPCS_LEFT_RANGE_RECEIVED, (npcIds: string[]) => {
             this.handleNpcsLeftRange(npcIds);
         });
+
+        // Phase 3-1 shop: the UI only states intent; these forward it to the server, which decides everything.
+        subscribeSafe('GameWorld', IN_UI_OPEN_SHOP, (data: { npcId: string }) => {
+            getNetworkManager(this.game)?.sendShopOpenRequest(data.npcId);
+        });
+        subscribeSafe('GameWorld', IN_UI_CLOSE_SHOP, (data: { npcId: string }) => {
+            getNetworkManager(this.game)?.sendShopCloseRequest(data.npcId);
+        });
+        subscribeSafe('GameWorld', IN_UI_SHOP_BUY, (data: { npcId: string; itemId: number; quantity: number; requestId: string }) => {
+            getNetworkManager(this.game)?.sendShopBuyRequest(data.npcId, data.itemId, data.quantity, data.requestId);
+        });
+        subscribeSafe('GameWorld', IN_UI_SHOP_SELL, (data: { npcId: string; itemUid: string; quantity: number; requestId: string }) => {
+            getNetworkManager(this.game)?.sendShopSellRequest(data.npcId, data.itemUid, data.quantity, data.requestId);
+        });
     }
 
     private setupCastManager(): void {
@@ -1118,6 +1136,21 @@ export class GameWorld extends Scene {
                     return;
                 }
                 const attackTarget = this.getAttackableTargetUnderPointer(pointer);
+                // Phase 3-1: a shop NPC under the pointer wins over a monster that happens to stand behind it, so a
+                // shopkeeper can always be tapped even when the town is busy. The server still checks the distance.
+                const tappedNpc = getNpcUnderWorldPixelForHover(
+                    this.npcs,
+                    pointer.x + this.cameras.main.scrollX,
+                    pointer.y + this.cameras.main.scrollY,
+                );
+                if (
+                    tappedNpc &&
+                    !tappedNpc.isDead() &&
+                    (!attackTarget || tappedNpc.getDepth() >= attackTarget.getDepth())
+                ) {
+                    EventBus.emit(IN_UI_OPEN_SHOP, { npcId: tappedNpc.getNPCId() });
+                    return;
+                }
                 if (attackTarget) {
                     this.player.attack(attackTarget);
                     if (!this.player.isParalyzed() &&

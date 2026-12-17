@@ -71,6 +71,11 @@ Console.WriteLine(
     $"[Server] Monster drops: {dropTablesById.Count} tables, {monsterDropsByMonsterId.Count} monsters with loot, rate x{settings.ResolveMonsterDropRate():0.##}.");
 var npcsConfig = await Config.LoadNpcsConfig();
 var npcsById = Config.BuildNpcCatalog(npcsConfig);
+// Phase 3-1: NPC shops are data too (Config/Shops.json); prices, NPC bindings and item ids are checked before any world starts.
+var shopsConfig = await Config.LoadShopsConfig();
+var shopCatalog = Config.BuildShopCatalog(shopsConfig, itemsById, npcsById);
+Console.WriteLine(
+    $"[Server] NPC shops: {shopCatalog.ShopsById.Count} shop(s), {shopCatalog.RowsByShopAndItem.Count} priced row(s), {shopCatalog.ShopsByNpcCatalogId.Count} NPC(s) behind a counter.");
 var mapsDirectory = Path.Combine(Directory.GetCurrentDirectory(), "Config", "maps");
 var charsDirectory = ResolveDirectory(settings.ResolveCharactersDirectory());
 // Phase 1-1: the account store exists and its schema is applied on every boot.
@@ -164,7 +169,8 @@ foreach (var gw in gameWorlds) {
         teleportLocs,
         gw.Npcs,
         gw.WorkerThread,
-        monsterDropsByMonsterId);
+        monsterDropsByMonsterId,
+        shops: shopCatalog);
     Console.WriteLine($"[Server] Loaded game world '{gw.Id}' ({gw.Name}): map {gw.Map}, size {occupancyTracker.SizeX}x{occupancyTracker.SizeY}, {occupancyTracker.OccupiedCount} blocked cells, worker thread {world.WorkerThreadId}");
 }
 var globalWorld = worldRegistry.RegisterGlobalWorld(new GlobalWorld("global", settings), settings.Threads.GlobalWorldWorkerThread);

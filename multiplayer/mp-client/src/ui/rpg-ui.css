@@ -1377,3 +1377,316 @@ html.mobile-ui .player-hud-levelup-detail {
         max-height: calc(100dvh - var(--mobile-nav-height, 44px) - 16px);
     }
 }
+
+/* ------------------------------------------------------------------------------------------------
+ * Phase 3-1: NPC shop window
+ *
+ * Desktop: a 340px column inside the usual draggable frame. Phone: the frame becomes the `.mobile-sheet`
+ * bottom sheet (see public/style.css), so here only the content adapts — the list scrolls, the footer stays
+ * pinned, and the rows keep name + price + owned readable at 390×844 portrait and 844×390 landscape.
+ * ------------------------------------------------------------------------------------------------ */
+.draggable-dialog[data-dialog-id="shop-dialog"] {
+    width: 340px;
+    min-width: 300px;
+}
+
+.shop-dialog {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-height: 0;
+    flex: 1 1 auto;
+}
+
+.shop-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.shop-adena {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border: 1px solid var(--rpg-gold-dark);
+    border-radius: 4px;
+    background: rgba(0, 0, 0, 0.28);
+    color: var(--rpg-gold-light);
+    font-family: 'Georgia', serif;
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+.shop-coin {
+    font-size: 10px;
+}
+
+.shop-tabs {
+    display: inline-flex;
+    border: 1px solid var(--rpg-leather);
+    border-radius: 4px;
+    overflow: hidden;
+}
+
+.shop-tab {
+    padding: 4px 12px;
+    border: 0;
+    background: rgba(45, 24, 16, 0.85);
+    color: rgba(244, 228, 193, 0.75);
+    font-family: 'Georgia', serif;
+    font-size: 12px;
+}
+
+.shop-tab-active {
+    background: linear-gradient(180deg, var(--rpg-gold-dark) 0%, var(--rpg-brown-base) 100%);
+    color: var(--rpg-parchment);
+}
+
+.shop-list {
+    list-style: none;
+    margin: 0;
+    padding: 0 2px 0 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    overflow-y: auto;
+    min-height: 96px;
+    max-height: 240px;
+    flex: 1 1 auto;
+}
+
+.shop-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 4px 6px;
+    border: 1px solid rgba(112, 66, 20, 0.7);
+    border-radius: 4px;
+    background: rgba(26, 15, 10, 0.45);
+    color: var(--rpg-parchment);
+    text-align: left;
+}
+
+.shop-row-selected {
+    border-color: var(--rpg-gold);
+    background: rgba(212, 175, 55, 0.16);
+}
+
+.shop-row-icon {
+    flex: 0 0 28px;
+    width: 28px;
+    height: 28px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.shop-row-icon img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    image-rendering: pixelated;
+}
+
+.shop-row-icon-fallback {
+    color: rgba(244, 228, 193, 0.5);
+    font-size: 12px;
+}
+
+.shop-row-main {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+.shop-row-name {
+    font-family: 'Georgia', serif;
+    font-size: 13px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.shop-row-meta {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 11px;
+    color: rgba(244, 228, 193, 0.78);
+}
+
+.shop-row-price {
+    color: var(--rpg-gold-light);
+}
+
+.shop-row-owned {
+    white-space: nowrap;
+}
+
+.shop-empty {
+    padding: 12px;
+    text-align: center;
+    font-size: 12px;
+    color: rgba(244, 228, 193, 0.7);
+}
+
+.shop-footer {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    padding-top: 6px;
+    border-top: 1px solid rgba(112, 66, 20, 0.7);
+}
+
+.shop-quantity {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    flex-wrap: wrap;
+}
+
+.shop-step {
+    min-width: 24px;
+    height: 24px;
+    padding: 0 4px;
+    border: 1px solid var(--rpg-leather);
+    border-radius: 4px;
+    background: rgba(45, 24, 16, 0.9);
+    color: var(--rpg-parchment);
+    font-family: 'Georgia', serif;
+    font-size: 12px;
+}
+
+.shop-step:disabled {
+    opacity: 0.4;
+}
+
+.shop-step-preset {
+    font-size: 11px;
+    color: rgba(244, 228, 193, 0.8);
+}
+
+.shop-quantity-input {
+    width: 46px;
+    height: 24px;
+    padding: 0 2px;
+    border: 1px solid var(--rpg-leather);
+    border-radius: 4px;
+    background: rgba(26, 15, 10, 0.85);
+    color: var(--rpg-parchment);
+    font-family: 'Georgia', serif;
+    font-size: 12px;
+    text-align: center;
+    -moz-appearance: textfield;
+}
+
+.shop-quantity-input::-webkit-outer-spin-button,
+.shop-quantity-input::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+}
+
+.shop-total {
+    display: flex;
+    align-items: baseline;
+    gap: 4px;
+    margin-left: auto;
+    font-family: 'Georgia', serif;
+    white-space: nowrap;
+}
+
+.shop-total-label {
+    font-size: 10px;
+    color: rgba(244, 228, 193, 0.7);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+}
+
+.shop-total-value {
+    font-size: 13px;
+    color: var(--rpg-gold-light);
+}
+
+.shop-total-short {
+    color: #e28a7c;
+}
+
+.shop-confirm {
+    padding: 4px 14px;
+    font-size: 12px;
+}
+
+.shop-status {
+    min-height: 14px;
+    font-size: 11px;
+    line-height: 1.3;
+    color: rgba(244, 228, 193, 0.85);
+    overflow-wrap: anywhere;
+}
+
+/* HUD: the adena balance sits next to ATK/DEF and hides with it on the narrowest portrait layout. */
+.player-hud-adena {
+    color: var(--rpg-gold-light);
+    font-size: 10px;
+    white-space: nowrap;
+}
+
+html.mobile-ui .shop-list {
+    max-height: none;
+    min-height: 60px;
+}
+
+html.mobile-ui .draggable-dialog[data-dialog-id="shop-dialog"] {
+    width: auto;
+    min-width: 0;
+}
+
+html.mobile-ui .player-hud-adena {
+    font-size: 11px;
+}
+
+/* Portrait phones (390×844): one row per item, footer wraps into two compact lines. */
+@media (max-width: 480px) {
+    .shop-row-name {
+        font-size: 12px;
+    }
+
+    .shop-total {
+        margin-left: 0;
+    }
+
+    .shop-confirm {
+        margin-left: auto;
+    }
+}
+
+/* Short landscape phones (844×390): keep the whole window usable in a 390px-tall viewport. */
+@media (orientation: landscape) and (max-height: 480px) {
+    html.mobile-ui .draggable-dialog.mobile-sheet[data-dialog-id="shop-dialog"] {
+        max-height: min(78dvh, calc(100dvh - var(--mobile-nav-height, 44px) - 8px)) !important;
+        bottom: calc(var(--mobile-nav-height, 44px) + var(--mobile-safe-bottom, 0px) + 2px) !important;
+    }
+
+    /* Two whole rows instead of a half-cut third one: the list scrolls for the rest. */
+    html.mobile-ui .shop-list {
+        max-height: 47px;
+        min-height: 47px;
+    }
+
+    html.mobile-ui .shop-row {
+        padding: 2px 6px;
+    }
+
+    html.mobile-ui .shop-row-icon {
+        width: 22px;
+        height: 22px;
+        flex-basis: 22px;
+    }
+}

@@ -30,7 +30,9 @@ internal sealed class TestWorld : IDisposable {
         IReadOnlyList<GameWorldDwellAreaConfig>? dwellAreas = null,
         IDropRandom? dropRandom = null,
         IReadOnlyDictionary<int, MonsterDropEntryConfig[]>? monsterDrops = null,
-        TimeProvider? clock = null) {
+        TimeProvider? clock = null,
+        ShopCatalog? shops = null,
+        IReadOnlyList<GameWorldNpcPlacementConfig>? initialNpcs = null) {
         this.data = data ?? ServerTestData.Instance;
         Occupancy = this.data.CreateOccupancy(map);
         worker = new WorldWorker("test-worker", TimeSpan.FromMilliseconds(20));
@@ -49,7 +51,9 @@ internal sealed class TestWorld : IDisposable {
             teleportLocs: teleportLocs,
             monsterDrops: monsterDrops ?? this.data.MonsterDropsByMonsterId,
             dropRandom: dropRandom ?? SystemDropRandom.Shared,
-            clock: clock);
+            clock: clock,
+            shops: shops,
+            initialNpcs: initialNpcs);
         Arena.AttachToWorker(worker);
     }
 
@@ -351,6 +355,9 @@ internal sealed class TestSession {
             ServerMessage.PayloadOneofCase.PlayerProgress => message.PlayerProgress as T,
             ServerMessage.PayloadOneofCase.ExpGained => message.ExpGained as T,
             ServerMessage.PayloadOneofCase.LevelUp => message.LevelUp as T,
+            ServerMessage.PayloadOneofCase.AdenaUpdated => message.AdenaUpdated as T,
+            ServerMessage.PayloadOneofCase.ShopOpened => message.ShopOpened as T,
+            ServerMessage.PayloadOneofCase.ShopTransactionResult => message.ShopTransactionResult as T,
             _ => null,
         };
     }

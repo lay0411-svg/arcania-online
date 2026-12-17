@@ -68,6 +68,9 @@ export function PlayerHudOverlay() {
                 <span className="player-hud-stats" data-testid="player-hud-stats">
                     ATK {hud.attack} · DEF {hud.defense}
                 </span>
+                <span className="player-hud-adena" data-testid="player-hud-adena" title="Adena">
+                    ◆ {formatNumber(hud.adena)}
+                </span>
             </div>
 
             <div className="player-hud-exp-row">

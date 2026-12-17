@@ -62,6 +62,9 @@ import {
     WeatherChanged,
     WeatherMode as WeatherModeProto,
     type SaveCharacterAck,
+    type AdenaUpdated,
+    type ShopOpened,
+    type ShopTransactionResult,
 } from '../proto/generated/network';
 import { CharacterSaveManager, type CharacterSaveState } from './CharacterSaveManager';
 import { EventBus, type ToastRequestedEvent } from '../game/EventBus';
@@ -155,7 +158,14 @@ import {
     CAST_EFFECT_RECEIVED,
     OUT_WEATHER_SYNCED,
     OUT_UI_CHARACTER_SAVE_STATE_CHANGED,
+    ADENA_UPDATED_RECEIVED,
+    SHOP_OPENED_RECEIVED,
+    SHOP_TRANSACTION_RESULT_RECEIVED,
 } from '../constants/EventNames';
+import type {
+    ShopOpenedEventData,
+    ShopTransactionResultEventData,
+} from '../Types';
 import type { MonsterCatalogEntry } from '../ui/store/MonsterDialog.store';
 import { serverDialogStore } from '../ui/store/ServerDialog.store';
 import { setLogoutSecondsRemaining, type GameWorld } from '../ui/store/ControlsDialog.store';
@@ -1480,10 +1490,102 @@ export class NetworkManager {
                 case 'castEffect':
                     this.handleCastEffect(message.payload.value);
                     break;
+                case 'adenaUpdated':
+                    this.handleAdenaUpdated(message.payload.value);
+                    break;
+                case 'shopOpened':
+                    this.handleShopOpened(message.payload.value);
+                    break;
+                case 'shopTransactionResult':
+                    this.handleShopTransactionResult(message.payload.value);
+                    break;
             }
         } catch (error) {
             console.warn('[NetworkManager] Failed to handle WebSocket message.', error);
         }
+    }
+
+    /** Phase 3-1: the server decided the character's adena changed; the HUD and the shop window follow it. */
+    private handleAdenaUpdated(data: AdenaUpdated): void {
+        EventBus.emit(ADENA_UPDATED_RECEIVED, { adena: Number(data.adena) });
+    }
+
+    /** Phase 3-1: the shop window payload for the NPC the player tapped. */
+    private handleShopOpened(data: ShopOpened): void {
+        EventBus.emit(SHOP_OPENED_RECEIVED, {
+            npcId: data.npcId.toString(),
+            catalogNpcId: data.catalogNpcId,
+            shopId: data.shopId,
+            shopName: data.shopName,
+            adena: Number(data.adena),
+            items: data.items.map((row) => ({
+                itemId: row.itemId,
+                name: row.name,
+                buyPrice: Number(row.buyPrice),
+                sellPrice: Number(row.sellPrice),
+                ownedQuantity: row.ownedQuantity,
+            })),
+        } satisfies ShopOpenedEventData);
+    }
+
+    /** Phase 3-1: one purchase or sale was accepted, refused, or replayed as a duplicate. */
+    private handleShopTransactionResult(data: ShopTransactionResult): void {
+        EventBus.emit(SHOP_TRANSACTION_RESULT_RECEIVED, {
+            requestId: data.requestId,
+            outcome: data.outcome,
+            isSale: data.isSale,
+            itemId: data.itemId,
+            itemUid: data.itemUid.toString(),
+            quantity: data.quantity,
+            unitPrice: Number(data.unitPrice),
+            totalPrice: Number(data.totalPrice),
+            adena: Number(data.adena),
+            message: data.message,
+        } satisfies ShopTransactionResultEventData);
+    }
+
+    /** Phase 3-1: asks the server for the shop window of one NPC instance (tapped on the map). */
+    public sendShopOpenRequest(npcId: string): void {
+        const command = ClientMessage.encode({
+            payload: {
+                $case: 'shopOpenRequest',
+                value: { npcId: BigInt(npcId) },
+            },
+        }).finish();
+        this.sendPacket(command);
+    }
+
+    /** Phase 3-1: buys `quantity` units. `requestId` is the idempotency key; reusing it never charges twice. */
+    public sendShopBuyRequest(npcId: string, itemId: number, quantity: number, requestId: string): void {
+        const command = ClientMessage.encode({
+            payload: {
+                $case: 'shopBuyRequest',
+                value: { npcId: BigInt(npcId), itemId, quantity, requestId },
+            },
+        }).finish();
+        this.sendPacket(command);
+    }
+
+    /** Phase 3-1: sells `quantity` units of one bag row. `requestId` is the idempotency key. */
+    public sendShopSellRequest(npcId: string, itemUid: string, quantity: number, requestId: string): void {
+        const command = ClientMessage.encode({
+            payload: {
+                $case: 'shopSellRequest',
+                value: { npcId: BigInt(npcId), itemUid: BigInt(itemUid), quantity, requestId },
+            },
+        }).finish();
+        this.sendPacket(command);
+    }
+
+    /** Phase 3-1: tells the server the window closed, so a later trade needs a fresh open. */
+    public sendShopCloseRequest(npcId: string): void {
+        const command = ClientMessage.encode({
+            payload: {
+                $case: 'shopCloseRequest',
+                value: { npcId: BigInt(npcId) },
+            },
+        }).finish();
+        this.sendPacket(command);
     }
 
     private handlePingResponse(pingResponse: PingResponse): void {
@@ -1576,6 +1678,8 @@ export class NetworkManager {
             defense: data.defense,
             damageReductionPercent: data.damageReductionPercent,
         } satisfies PlayerProgressEventData);
+
+        EventBus.emit(ADENA_UPDATED_RECEIVED, { adena: Number(data.adena ?? 0n) });
 
         if (data.pingIntervalMs > 0) {
             this.pingIntervalMs = data.pingIntervalMs;

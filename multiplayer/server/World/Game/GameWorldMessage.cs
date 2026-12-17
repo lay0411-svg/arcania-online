@@ -68,7 +68,12 @@ public sealed record PlayerPersistenceState(
     /// Attack override: <c>0</c> (or absent with a legacy <see cref="Damage"/> of 100) means "derive attack from level";
     /// a positive value is a GM-set fixed attack kept for compatibility.
     /// </summary>
-    int? DamageOverride = null);
+    int? DamageOverride = null,
+    /// <summary>
+    /// Phase 3-1 money held by the character. Absent in saves written before the shop existed, which load as 0 — the
+    /// character keeps everything else it had, and nothing is reset.
+    /// </summary>
+    long? Adena = null);
 
 /// <summary>State carried across worlds during a transfer: session identity plus the player settings snapshot to reapply in the target world.</summary>
 public sealed record TransferredPlayerState(Guid SessionId, PlayerPersistenceState State);

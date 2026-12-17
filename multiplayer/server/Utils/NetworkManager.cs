@@ -90,7 +90,9 @@ public static class NetworkManager {
         PlayerSkinColor skinColor,
         int hairStyleIndex,
         int underwearColorIndex,
-        IEnumerable<NpcConfig> npcDirectory) {
+        IEnumerable<NpcConfig> npcDirectory,
+        /// <summary>Phase 3-1 adena balance; the client shows it and never sends a balance back.</summary>
+        long adena = 0) {
         ArgumentNullException.ThrowIfNull(spells);
         ArgumentNullException.ThrowIfNull(itemsDirectory);
         ArgumentNullException.ThrowIfNull(bagItems);
@@ -117,6 +119,7 @@ public static class NetworkManager {
             MaxMp = maxMp,
             Defense = defense,
             DamageReductionPercent = damageReductionPercent,
+            Adena = adena,
             PlayerPickupAnimationTimeMs = playerPickupAnimationTimeMs,
             PlayerBowAnimationDurationMs = playerBowAnimationDurationMs,
             AttackStunDurationMs = attackStunDurationMs,
@@ -1439,6 +1442,45 @@ public static class NetworkManager {
             SpawnProtectionDisabled = new SpawnProtectionDisabled {
                 PlayerId = playerId,
             },
+        };
+    }
+
+    /// <summary>Phase 3-1: the character's adena changed (purchase, sale, or a fresh snapshot the client should trust).</summary>
+    public static ServerMessage CreateAdenaUpdated(long adena) {
+        return new ServerMessage {
+            AdenaUpdated = new AdenaUpdated {
+                Adena = adena,
+            },
+        };
+    }
+
+    /// <summary>Phase 3-1: the shop window payload for the NPC the player just interacted with.</summary>
+    public static ServerMessage CreateShopOpened(
+        long npcId,
+        int catalogNpcId,
+        string shopId,
+        string shopName,
+        IEnumerable<ShopItemEntry> items,
+        long adena) {
+        ArgumentNullException.ThrowIfNull(items);
+        var payload = new ShopOpened {
+            NpcId = npcId,
+            CatalogNpcId = catalogNpcId,
+            ShopId = shopId,
+            ShopName = shopName,
+            Adena = adena,
+        };
+        payload.Items.AddRange(items);
+        return new ServerMessage {
+            ShopOpened = payload,
+        };
+    }
+
+    /// <summary>Phase 3-1: the answer to one purchase or sale request (including a duplicate that was answered from the ledger).</summary>
+    public static ServerMessage CreateShopTransactionResult(ShopTransactionResult result) {
+        ArgumentNullException.ThrowIfNull(result);
+        return new ServerMessage {
+            ShopTransactionResult = result,
         };
     }
 }

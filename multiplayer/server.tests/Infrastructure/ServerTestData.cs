@@ -18,7 +18,8 @@ internal sealed class ServerTestData {
         IReadOnlyDictionary<int, ItemConfig> itemsById,
         IReadOnlyDictionary<int, NpcConfig> npcsById,
         IReadOnlyDictionary<string, MonsterDropTableConfig> dropTablesById,
-        IReadOnlyDictionary<int, MonsterDropEntryConfig[]> monsterDropsByMonsterId) {
+        IReadOnlyDictionary<int, MonsterDropEntryConfig[]> monsterDropsByMonsterId,
+        ShopCatalog shops) {
         Settings = settings;
         MonsterCatalogBySprite = monsterCatalogBySprite;
         MonstersById = monstersById;
@@ -27,6 +28,7 @@ internal sealed class ServerTestData {
         NpcsById = npcsById;
         DropTablesById = dropTablesById;
         MonsterDropsByMonsterId = monsterDropsByMonsterId;
+        Shops = shops;
     }
 
     private static readonly Lazy<ServerTestData> instance = new(Load);
@@ -46,6 +48,22 @@ internal sealed class ServerTestData {
 
     /// <summary>Effective drop rows per catalog monster id, resolved exactly like the server does at startup.</summary>
     public IReadOnlyDictionary<int, MonsterDropEntryConfig[]> MonsterDropsByMonsterId { get; }
+
+    /// <summary>Phase 3-1 shops loaded from the repository <c>Config/Shops.json</c>, validated like the server does at startup.</summary>
+    public ShopCatalog Shops { get; }
+
+    /// <summary>Catalog NPC id that opens the general store (the "Shop Keeper" sprite, id 0).</summary>
+    public int ShopNpcCatalogId => Shops.ShopsByNpcCatalogId.Keys.OrderBy(id => id).First();
+
+    /// <summary>The single shop the repository ships; every price assertion reads this.</summary>
+    public ShopConfig GeneralStore => Shops.ShopsByNpcCatalogId[ShopNpcCatalogId];
+
+    /// <summary>Item ids the general store sells and buys, in id order.</summary>
+    public int[] ShopItemIds => GeneralStore.Items.Select(row => row.ItemId).OrderBy(id => id).ToArray();
+
+    /// <summary>Price row for <paramref name="itemId"/> in the general store.</summary>
+    public ShopItemConfig ShopRow(int itemId) =>
+        GeneralStore.Items.Single(row => row.ItemId == itemId);
 
     /// <summary>Sprite name of a catalog monster, used by <c>SummonMonsterRequested</c> tests.</summary>
     public string FirstMonsterSprite => MonstersById.Values.OrderBy(m => m.Id).First().Sprite;
@@ -90,6 +108,7 @@ internal sealed class ServerTestData {
             itemsById,
             Config.BuildNpcCatalog(npcs),
             dropTables,
-            Config.ResolveMonsterDrops(byId, dropTables));
+            Config.ResolveMonsterDrops(byId, dropTables),
+            Config.BuildShopCatalog(TestRepository.LoadConfig<ShopConfig[]>("Shops.json"), itemsById, Config.BuildNpcCatalog(npcs)));
     }
 }

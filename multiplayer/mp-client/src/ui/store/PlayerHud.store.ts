@@ -1,6 +1,7 @@
 import { Store } from '@tanstack/react-store';
 import { EventBus } from '../../game/EventBus';
 import {
+    ADENA_UPDATED_RECEIVED,
     EXP_GAINED_RECEIVED,
     HP_UPDATED_RECEIVED,
     LEVEL_UP_RECEIVED,
@@ -28,6 +29,8 @@ export interface PlayerHudState {
     attack: number;
     defense: number;
     damageReductionPercent: number;
+    /** Adena (money) the server says this character holds (Phase 3-1). */
+    adena: number;
     /** Last experience award, shown briefly next to the bar; `id` restarts the fade for repeated awards. */
     expGain: { amount: number; id: number } | null;
     /** Newest level-up notice; `id` restarts the banner so two quick levels both animate. */
@@ -46,6 +49,7 @@ const initialState: PlayerHudState = {
     attack: 0,
     defense: 0,
     damageReductionPercent: 0,
+    adena: 0,
     expGain: null,
     levelUp: null,
 };
@@ -84,6 +88,12 @@ export const setPlayerVitals = (hp: number, maxHp: number, mp?: number, maxMp?: 
     }));
 };
 
+/** Replaces the displayed balance with the server's authoritative adena. */
+export const setPlayerAdena = (adena: number): void => {
+    const safe = Number.isFinite(adena) ? Math.max(0, Math.trunc(adena)) : 0;
+    playerHudStore.setState((state) => ({ ...state, adena: safe }));
+};
+
 /** Clears the HUD when the session ends, so a reconnect never shows the previous character's numbers. */
 export const resetPlayerHud = (): void => {
     playerHudStore.setState(() => ({ ...initialState }));
@@ -116,6 +126,10 @@ EventBus.on(LEVEL_UP_RECEIVED, (data: LevelUpEventData) => {
         damageReductionPercent: data.damageReductionPercent,
         levelUp: { level: data.level, id: nextNoticeId++ },
     }));
+});
+
+EventBus.on(ADENA_UPDATED_RECEIVED, (data: { adena: number }) => {
+    setPlayerAdena(data.adena);
 });
 
 EventBus.on(PLAYER_HUD_RESET, () => {

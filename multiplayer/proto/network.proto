@@ -95,6 +95,14 @@ message ClientMessage {
     KillAllNpcsRequest kill_all_npcs_request = 41;
     // Client-initiated character save (Phase 1-4); the server answers with SaveCharacterAck carrying the same request_id.
     SaveCharacterRequest save_character_request = 42;
+    // Phase 3-1 NPC shop: open the shop of the NPC instance the player tapped (instance id from NpcsEnteredRange).
+    ShopOpenRequest shop_open_request = 43;
+    // Phase 3-1 shop purchase. request_id makes the request idempotent: a resend is answered from the ledger, never charged twice.
+    ShopBuyRequest shop_buy_request = 44;
+    // Phase 3-1 shop sale. Same idempotency contract as shop_buy_request.
+    ShopSellRequest shop_sell_request = 45;
+    // Phase 3-1: the shop window closed; the server drops the open-shop state for that NPC.
+    ShopCloseRequest shop_close_request = 46;
   }
 }
 
@@ -508,6 +516,10 @@ message ServerMessage {
     PlayerProgress player_progress = 65;
     ExpGained exp_gained = 66;
     LevelUp level_up = 67;
+    // Phase 3-1 currency and NPC shop.
+    AdenaUpdated adena_updated = 68;
+    ShopOpened shop_opened = 69;
+    ShopTransactionResult shop_transaction_result = 70;
   }
 }
 
@@ -681,6 +693,8 @@ message InitialState {
   // Defense points: one per five levels; each point reduces incoming damage by 2% (capped at 60%).
   int32 defense = 33;
   int32 damage_reduction_percent = 34;
+  // Phase 3-1: the character's money. Always server-decided; the client only displays it.
+  int64 adena = 35;
 }
 
 message ItemAddedToBag {
@@ -1069,6 +1083,93 @@ message NpcInRange {
   int32 x = 3;
   int32 y = 4;
   int32 direction = 5;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Phase 3-1: NPC shop. Money (adena) lives only on the server; every message here is self-only.
+// ---------------------------------------------------------------------------------------------------------------
+
+message ShopOpenRequest {
+  // Server instance id of the NPC the player interacted with (not the catalog id).
+  int64 npc_id = 1;
+}
+
+message ShopBuyRequest {
+  int64 npc_id = 1;
+  int32 item_id = 2;
+  int32 quantity = 3;
+  // Client-generated idempotency key (UUID); a resend of the same key is never charged twice.
+  string request_id = 4;
+}
+
+message ShopSellRequest {
+  int64 npc_id = 1;
+  // Bag instance id of the item being sold; the server verifies the row and its quantity itself.
+  int64 item_uid = 2;
+  int32 quantity = 3;
+  string request_id = 4;
+}
+
+message ShopCloseRequest {
+  int64 npc_id = 1;
+}
+
+// One purchasable row of a shop, with the price the server will charge.
+message ShopItemEntry {
+  int32 item_id = 1;
+  string name = 2;
+  int64 buy_price = 3;
+  // Price the shop pays for one unit; 0 means the shop does not buy this item.
+  int64 sell_price = 4;
+  // Units the player currently carries (bag + equipped).
+  int32 owned_quantity = 5;
+}
+
+message ShopOpened {
+  int64 npc_id = 1;
+  int32 catalog_npc_id = 2;
+  string shop_id = 3;
+  string shop_name = 4;
+  repeated ShopItemEntry items = 5;
+  // The player's adena at the moment the window opened.
+  int64 adena = 6;
+}
+
+    enum ShopTransactionOutcome {
+  SHOP_TRANSACTION_OUTCOME_UNSPECIFIED = 0;
+  SHOP_TRANSACTION_OUTCOME_SUCCESS = 1;
+  SHOP_TRANSACTION_OUTCOME_INSUFFICIENT_ADENA = 2;
+  SHOP_TRANSACTION_OUTCOME_BAG_FULL = 3;
+  SHOP_TRANSACTION_OUTCOME_UNKNOWN_ITEM = 4;
+  SHOP_TRANSACTION_OUTCOME_INVALID_QUANTITY = 5;
+  SHOP_TRANSACTION_OUTCOME_ITEM_NOT_OWNED = 6;
+  SHOP_TRANSACTION_OUTCOME_ITEM_NOT_SELLABLE = 7;
+  SHOP_TRANSACTION_OUTCOME_ITEM_EQUIPPED = 8;
+  SHOP_TRANSACTION_OUTCOME_SHOP_NOT_FOUND = 9;
+  SHOP_TRANSACTION_OUTCOME_OUT_OF_RANGE = 10;
+  SHOP_TRANSACTION_OUTCOME_DUPLICATE_REPLAYED = 11;
+  SHOP_TRANSACTION_OUTCOME_INTERNAL_ERROR = 12;
+  // The request itself was malformed or arrived without an open shop (missing/blank request id, window not open).
+  SHOP_TRANSACTION_OUTCOME_INVALID_REQUEST = 13;
+}
+
+message ShopTransactionResult {
+  // Echo of the request_id, so the client can match (and drop) its pending request.
+  string request_id = 1;
+  ShopTransactionOutcome outcome = 2;
+  bool is_sale = 3;
+  int32 item_id = 4;
+  int64 item_uid = 5;
+  int32 quantity = 6;
+  int64 unit_price = 7;
+  int64 total_price = 8;
+  // The player's adena after the transaction (unchanged when the outcome is not SUCCESS and not DUPLICATE_REPLAYED).
+  int64 adena = 9;
+  string message = 10;
+}
+
+message AdenaUpdated {
+  int64 adena = 1;
 }
 
 message NpcsEnteredRange {

@@ -415,6 +415,154 @@ public sealed class InventoryManager {
         return true;
     }
 
+    /// <summary>How many units of <paramref name="itemId"/> this inventory already carries, bagged and equipped.</summary>
+    public long GetOwnedQuantity(int itemId) {
+        long total = 0;
+        for (var i = 0; i < bagItems.Count; i++) {
+            if (bagItems[i].ItemId == itemId) {
+                total += Math.Max(0, bagItems[i].Quantity);
+            }
+        }
+
+        foreach (var equipped in equippedItems.Values) {
+            if (equipped.ItemId == itemId) {
+                total += 1;
+            }
+        }
+
+        return total;
+    }
+
+    /// <summary>
+    /// How many units of <paramref name="itemId"/> the bag could still take within <paramref name="capacity"/>, counting
+    /// both room in existing stacks and room for new entries. Used by the shop to refuse a purchase before any coin moves.
+    /// </summary>
+    /// <returns>0 for an unknown item id.</returns>
+    public int GetFreeRoomFor(int itemId, InventoryCapacity capacity) {
+        if (!itemsById.TryGetValue(itemId, out var itemDef)) {
+            return 0;
+        }
+
+        var freeEntries = Math.Max(0, capacity.MaxBagSlots - bagItems.Count);
+        if (itemDef.Stackable != true) {
+            return freeEntries;
+        }
+
+        long room = 0;
+        for (var i = 0; i < bagItems.Count; i++) {
+            var existing = bagItems[i];
+            if (existing.ItemId != itemId) {
+                continue;
+            }
+
+            room += Math.Max(0, capacity.MaxStackQuantity - existing.Quantity);
+        }
+
+        room += (long)freeEntries * capacity.MaxStackQuantity;
+        return room > int.MaxValue ? int.MaxValue : (int)room;
+    }
+
+    /// <summary>
+    /// Adds <paramref name="quantity"/> purchased units of <paramref name="itemId"/> in one step: existing stacks are
+    /// topped up first and new entries are created for the rest. Nothing changes when the whole quantity does not fit, so
+    /// the shop can pair this with a single coin charge.
+    /// </summary>
+    public bool TryAddItemsForShop(
+        int itemId,
+        int quantity,
+        InventoryCapacity capacity,
+        out InventoryMutationResult result) {
+        result = new InventoryMutationResult();
+        if (quantity <= 0 || !itemsById.TryGetValue(itemId, out var itemDef)) {
+            return false;
+        }
+
+        if (GetFreeRoomFor(itemId, capacity) < quantity) {
+            return false;
+        }
+
+        var remaining = quantity;
+        if (itemDef.Stackable == true) {
+            for (var i = 0; i < bagItems.Count && remaining > 0; i++) {
+                var existing = bagItems[i];
+                if (existing.ItemId != itemId) {
+                    continue;
+                }
+
+                var space = capacity.MaxStackQuantity - existing.Quantity;
+                if (space <= 0) {
+                    continue;
+                }
+
+                var moved = Math.Min(space, remaining);
+                existing.Quantity += moved;
+                remaining -= moved;
+                result.AddedToBag.Add(existing.Clone());
+            }
+        }
+
+        while (remaining > 0) {
+            var chunk = itemDef.Stackable == true ? Math.Min(remaining, capacity.MaxStackQuantity) : 1;
+            var newItem = new InventoryItemState(
+                itemId,
+                CreateItemUid(),
+                bagX: null,
+                bagY: null,
+                quantity: chunk,
+                bagZIndex: bagItems.Count,
+                effectOverrides: null);
+            bagItems.Add(newItem);
+            remaining -= chunk;
+            result.AddedToBag.Add(newItem.Clone());
+        }
+
+        NormalizeBagZIndices();
+        return true;
+    }
+
+    /// <summary>
+    /// Removes <paramref name="quantity"/> units of one bag entry for a shop sale: a partial stack is decremented in
+    /// place, a full stack is removed entirely. Nothing changes when the row does not hold that many units.
+    /// </summary>
+    /// <param name="itemId">Catalog id of the sold row, read by the caller for pricing.</param>
+    /// <param name="removedQuantity">Units actually removed (equal to <paramref name="quantity"/> on success).</param>
+    public bool TryRemoveItemQuantityForShop(
+        long itemUid,
+        int quantity,
+        out int itemId,
+        out int removedQuantity,
+        out InventoryMutationResult result) {
+        result = new InventoryMutationResult();
+        itemId = 0;
+        removedQuantity = 0;
+        if (quantity <= 0) {
+            return false;
+        }
+
+        var bagIndex = GetBagIndex(itemUid);
+        if (bagIndex < 0) {
+            return false;
+        }
+
+        var item = bagItems[bagIndex];
+        if (item.Quantity < quantity) {
+            return false;
+        }
+
+        itemId = item.ItemId;
+        removedQuantity = quantity;
+        if (item.Quantity == quantity) {
+            bagItems.RemoveAt(bagIndex);
+            NormalizeBagZIndices();
+            result.RemovedFromBagItemUids.Add(item.ItemUid);
+            return true;
+        }
+
+        item.Quantity -= quantity;
+        result.AddedToBag.Add(item.Clone());
+        return true;
+    }
+
     /// <summary>Removes one bag entry intact so it can be dropped to the ground as a single authoritative stack entry.</summary>
     public bool TryRemoveItemFromBagForGroundDrop(long itemUid, out InventoryItemState? droppedItem, out InventoryMutationResult result) {
         result = new InventoryMutationResult();

@@ -128,6 +128,12 @@ export const PLAYER_PROGRESS_RECEIVED = 'player-progress-received';
 export const EXP_GAINED_RECEIVED = 'exp-gained-received';
 /** Self player only: the character reached a new level (one message per level). Payload: LevelUpEventData */
 export const LEVEL_UP_RECEIVED = 'level-up-received';
+/** Self player only: the character's adena (money) changed. Payload: { adena: number } */
+export const ADENA_UPDATED_RECEIVED = 'adena-updated-received';
+/** Self player only: the shop window payload for the NPC the player interacted with. Payload: ShopOpenedEventData */
+export const SHOP_OPENED_RECEIVED = 'shop-opened-received';
+/** Self player only: answer to one purchase or sale (also used for a replayed duplicate). Payload: ShopTransactionResultEventData */
+export const SHOP_TRANSACTION_RESULT_RECEIVED = 'shop-transaction-result-received';
 /** The session ended: clear the character HUD so the next login never shows the previous character. No payload. */
 export const PLAYER_HUD_RESET = 'player-hud-reset';
 /** Server: a player died (viewers + victim). Payload: PlayerDiedEventData */
@@ -340,6 +346,14 @@ export const OUT_UI_SET_GAME_WORLDS = 'ui-set-game-worlds';
 export const OUT_UI_SET_MONSTERS = 'ui-set-monsters';
 /** Payload: { id: number; name: string }[] from InitialState npc_directory */
 export const OUT_UI_SET_NPC_DIRECTORY = 'ui-set-npc-directory';
+/** Phaser → network: the player tapped an NPC instance; payload { npcId: string }. Opens its shop. */
+export const IN_UI_OPEN_SHOP = 'ui-open-shop';
+/** UI → network: close the shop window; payload { npcId: string }. */
+export const IN_UI_CLOSE_SHOP = 'ui-close-shop';
+/** UI → network: buy one shop row; payload { npcId: string; itemId: number; quantity: number; requestId: string }. */
+export const IN_UI_SHOP_BUY = 'ui-shop-buy';
+/** UI → network: sell one bag row; payload { npcId: string; itemUid: string; quantity: number; requestId: string }. */
+export const IN_UI_SHOP_SELL = 'ui-shop-sell';
 export const OUT_UI_SET_SPELLS = 'ui-set-spells';
 export const OUT_UI_GAME_STATS_UPDATE = 'ui-receive-game-stats-update';
 export const OUT_UI_MOUSE_POSITION_UPDATE = 'ui-receive-mouse-position-update';
