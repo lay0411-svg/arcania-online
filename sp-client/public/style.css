@@ -444,6 +444,12 @@ body {
         -webkit-touch-callout: none;
     }
 
+    body {
+        /* Avoid decoding/rasterizing the 2752x1536 fixed page background on phones. */
+        background-image: none;
+        background-color: var(--rpg-brown-darkest);
+    }
+
     #app {
         height: 100vh;
         height: 100dvh;
