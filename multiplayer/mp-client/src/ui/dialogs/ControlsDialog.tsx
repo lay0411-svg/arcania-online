@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { useStore } from '@tanstack/react-store';
 import { DraggableDialog } from './DraggableDialog';
 import { RpgButton } from '../components/RpgButton';
@@ -20,6 +21,9 @@ import { toggleInventoryDialog } from '../store/InventoryDialog.store';
 import { toggleItemDialog } from '../store/ItemDialog.store';
 import { serverDialogStore } from '../store/ServerDialog.store';
 import { getNetworkManager } from '../../utils/RegistryUtils';
+import { EventBus } from '../../game/EventBus';
+import { OUT_UI_CHARACTER_SAVE_STATE_CHANGED } from '../../constants/EventNames';
+import type { CharacterSaveState } from '../../utils/CharacterSaveManager';
 interface ControlsDialogProps {
     position: { x: number; y: number };
     phaserRef: React.RefObject<IRefPhaserGame | null>;
@@ -38,9 +42,50 @@ export function ControlsDialog({
     const logoutSecondsRemaining = useStore(controlsDialogStore, (state) => state.logoutSecondsRemaining);
     const syncWithServer = useStore(serverDialogStore, (state) => state.syncWithServer);
 
+    const [saveState, setSaveState] = useState<CharacterSaveState | undefined>(undefined);
+
+    useEffect(() => {
+        const game = phaserRef.current?.game;
+        const networkManager = game ? getNetworkManager(game) : undefined;
+        if (networkManager) {
+            setSaveState(networkManager.getCharacterSaveState());
+        }
+        const onSaveStateChanged = (state: CharacterSaveState) => setSaveState(state);
+        EventBus.on(OUT_UI_CHARACTER_SAVE_STATE_CHANGED, onSaveStateChanged);
+        return () => {
+            EventBus.off(OUT_UI_CHARACTER_SAVE_STATE_CHANGED, onSaveStateChanged);
+        };
+    }, [phaserRef]);
+
     const toggleFullscreen = () => {
         togglePhaserFullscreen(phaserRef.current?.game);
     };
+
+    const handleSaveCharacter = () => {
+        const game = phaserRef.current?.game;
+        const networkManager = game ? getNetworkManager(game) : undefined;
+        if (!networkManager) {
+            return;
+        }
+        if (saveState?.status === 'retryable') {
+            networkManager.retryCharacterSave();
+        } else {
+            networkManager.requestCharacterSave();
+        }
+    };
+
+    const saveStatusText = (() => {
+        switch (saveState?.status) {
+            case 'saving':
+                return 'Saving...';
+            case 'saved':
+                return `Saved (v${saveState.saveVersion.toString()})`;
+            case 'retryable':
+                return 'Save failed — retry';
+            default:
+                return 'Not saved yet';
+        }
+    })();
 
     const handleLogOut = () => {
         const game = phaserRef.current?.game;
@@ -136,6 +181,18 @@ export function ControlsDialog({
                 <RpgButton onClick={toggleChatDialog}>
                     Chat
                 </RpgButton>
+            </div>
+            <div>
+                <RpgButton
+                    onClick={handleSaveCharacter}
+                    disabled={saveState?.status === 'saving'}
+                    data-testid="character-save-button"
+                >
+                    {saveState?.status === 'retryable' ? 'Retry Save' : 'Save Character'}
+                </RpgButton>
+            </div>
+            <div data-testid="character-save-status" data-save-status={saveState?.status ?? 'idle'}>
+                {saveStatusText}
             </div>
             <div>
                 <RpgButton onClick={handleLogOut}>

@@ -121,10 +121,23 @@ public sealed class CharacterService {
     /// <param name="state">State to store; its <c>CharacterName</c> is replaced with the stored name.</param>
     /// <param name="cancellationToken">Cancels the write.</param>
     /// <returns>Success with the stored row, or the reason nothing was written. Refusals never modify the row.</returns>
-    public async Task<CharacterSaveResult> SaveAsync(
+    public Task<CharacterSaveResult> SaveAsync(
         long accountId,
         string? characterId,
         PlayerPersistenceState state,
+        CancellationToken cancellationToken = default) =>
+        SaveWithVersionAsync(accountId, characterId, state, expectedSaveVersion: null, cancellationToken);
+
+    /// <summary>
+    /// Saves a character's state with an optional optimistic-concurrency check: when <paramref name="expectedSaveVersion"/>
+    /// is given, the write only lands if the row is still at that version, so a stale snapshot cannot overwrite a newer
+    /// save. Every successful write increments the stored <c>save_version</c>.
+    /// </summary>
+    public async Task<CharacterSaveResult> SaveWithVersionAsync(
+        long accountId,
+        string? characterId,
+        PlayerPersistenceState state,
+        long? expectedSaveVersion,
         CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(state);
 
@@ -146,24 +159,34 @@ public sealed class CharacterService {
             return CharacterSaveResult.Failure(CharacterSaveError.NotOwned, CharacterMessages.NotOwned);
         }
 
+        if (expectedSaveVersion.HasValue && owned.SaveVersion != expectedSaveVersion.Value) {
+            return CharacterSaveResult.Failure(CharacterSaveError.StaleVersion, CharacterMessages.StaleVersion);
+        }
+
         var pinned = state with { CharacterName = owned.Name };
-        var saved = await characters.SaveOwnedAsync(
+        var write = await characters.SaveOwnedWithVersionAsync(
             accountId,
             characterId!,
             new SavedCharacterState(
                 CharacterStateSerializer.Serialize(pinned),
                 owned.Name,
                 owned.NameKey,
-                clock.GetUtcNow()),
+                clock.GetUtcNow(),
+                expectedSaveVersion),
+            expectedSaveVersion,
             cancellationToken);
 
         // Second ownership check: the UPDATE itself carried account_id, so a row that changed hands in between writes
         // nothing and answers null here.
-        if (saved is null) {
-            return CharacterSaveResult.Failure(CharacterSaveError.NotOwned, CharacterMessages.NotOwned);
-        }
-
-        return CharacterSaveResult.Success(saved);
+        return write.Status switch {
+            Persistence.CharacterSaveWriteStatus.Saved when write.Character is not null =>
+                CharacterSaveResult.Success(write.Character),
+            Persistence.CharacterSaveWriteStatus.StaleVersion =>
+                CharacterSaveResult.Failure(CharacterSaveError.StaleVersion, CharacterMessages.StaleVersion),
+            Persistence.CharacterSaveWriteStatus.NameConflict =>
+                CharacterSaveResult.Failure(CharacterSaveError.NotOwned, CharacterMessages.NotOwned),
+            _ => CharacterSaveResult.Failure(CharacterSaveError.NotOwned, CharacterMessages.NotOwned),
+        };
     }
 
     /// <summary>True when <paramref name="state"/> carries a world and plausible coordinates.</summary>

@@ -46,6 +46,9 @@ public enum CharacterSaveError {
 
     /// <summary>The state is not a character state that may be stored (missing world, impossible coordinates).</summary>
     InvalidState = 4,
+
+    /// <summary>The row is no longer at the expected save version (an older snapshot cannot overwrite a newer one).</summary>
+    StaleVersion = 5,
 }
 
 /// <summary>Outcome of <see cref="CharacterService.SaveAsync"/>.</summary>
@@ -82,4 +85,7 @@ public static class CharacterMessages {
 
     /// <summary>Reply when a state cannot be stored.</summary>
     public const string InvalidState = "That character state cannot be saved.";
+
+    /// <summary>Reply when a save carried an outdated version (the client should refresh and retry).</summary>
+    public const string StaleVersion = "The character was saved more recently elsewhere. Refresh the version and retry.";
 }

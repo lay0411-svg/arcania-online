@@ -255,6 +255,8 @@ export const TOAST_DISMISS_LOGOUT_COUNTDOWN = 'toast-dismiss-logout-countdown';
 
 /** Phaser → React: logout countdown seconds changed. Payload: { secondsLeft?: number } */
 export const OUT_UI_LOGOUT_COUNTDOWN_CHANGED = 'ui-logout-countdown-changed';
+/** Payload: CharacterSaveState from CharacterSaveManager (status idle/saving/saved/retryable). */
+export const OUT_UI_CHARACTER_SAVE_STATE_CHANGED = 'ui-character-save-state-changed';
 
 /** Native overlay: floating damage/spell text rendered above Phaser at device resolution. */
 export const NATIVE_OVERLAY_FLOATING_TEXT_REQUESTED = 'native-overlay-floating-text-requested';

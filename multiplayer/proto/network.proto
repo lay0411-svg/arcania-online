@@ -93,6 +93,8 @@ message ClientMessage {
     WeatherChangeRequest weather_change_request = 39;
     SummonNpcRequest summon_npc_request = 40;
     KillAllNpcsRequest kill_all_npcs_request = 41;
+    // Client-initiated character save (Phase 1-4); the server answers with SaveCharacterAck carrying the same request_id.
+    SaveCharacterRequest save_character_request = 42;
   }
 }
 
@@ -256,6 +258,46 @@ message ChangePlayerIdleDirectionRequest {
 }
 
 message LogoutCancelledRequest {
+}
+
+// Client request to persist the server-authoritative character state now (Phase 1-4 save ACK protocol).
+message SaveCharacterRequest {
+  // Client-generated idempotency key (1..64 chars). A repeat of the same id returns the cached ACK without writing again.
+  string request_id = 1;
+  // Monotonic per-connection counter; a request whose sequence is not newer than the last accepted one is refused as stale.
+  int64 client_sequence = 2;
+  // Save version the client last saw in an ACK (0 = no client-side version expectation).
+  int64 expected_version = 3;
+}
+
+// Why a save request succeeded or was refused.
+enum SaveCharacterResult {
+  SAVE_CHARACTER_RESULT_OK = 0;
+  // Missing/oversized request id or bad sequence number.
+  SAVE_CHARACTER_RESULT_INVALID_REQUEST = 1;
+  // The connection carries no authenticated account/character.
+  SAVE_CHARACTER_RESULT_UNAUTHENTICATED = 2;
+  // The character does not exist, is unclaimed, or belongs to another account.
+  SAVE_CHARACTER_RESULT_NOT_OWNED = 3;
+  // The captured state is not storable (missing world, impossible coordinates).
+  SAVE_CHARACTER_RESULT_INVALID_STATE = 4;
+  // Outdated expected_version or client_sequence; nothing was written and save_version carries the current version.
+  SAVE_CHARACTER_RESULT_STALE_VERSION = 5;
+  // Saved too often in a short window; retry later.
+  SAVE_CHARACTER_RESULT_RATE_LIMITED = 6;
+  // The save could not be completed (state unavailable or storage error).
+  SAVE_CHARACTER_RESULT_FAILED = 7;
+}
+
+// Server answer to SaveCharacterRequest.
+message SaveCharacterAck {
+  string request_id = 1;
+  bool success = 2;
+  // Stored save_version after a successful save; current version on STALE_VERSION; last known version otherwise.
+  int64 save_version = 3;
+  SaveCharacterResult result = 4;
+  int64 client_sequence = 5;
+  string message = 6;
 }
 
 message AuthenticateRequest {
@@ -454,6 +496,8 @@ message ServerMessage {
     NpcsEnteredRange npcs_entered_range = 61;
     NpcsLeftRange npcs_left_range = 62;
     LogoutCancelled logout_cancelled = 63;
+    // Answer to SaveCharacterRequest (Phase 1-4).
+    SaveCharacterAck save_character_ack = 64;
   }
 }
 

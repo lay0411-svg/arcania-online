@@ -100,6 +100,8 @@ var connectionAuthenticator = new ConnectionAuthenticator(
     authServices.Accounts,
     characterServices.Service,
     settings.Admin);
+// Phase 1-4: client-initiated saves are answered with an ACK carrying the request id, result and stored save version.
+var characterSaveCoordinator = new CharacterSaveCoordinator(characterServices.Service, TimeProvider.System);
 Console.WriteLine($"[Server] Login tickets: single-use, {AuthTicketStore.TicketEntropyBits}-bit, lifetime {authTickets.Lifetime.TotalSeconds:0}s, in-memory only.");
 var bindHost = settings.ResolveBindHost();
 if (!settings.BindsToLoopbackOnly) {
@@ -325,6 +327,8 @@ app.Map("/ws", async context => {
 
                 authenticatedSession = sessionOpen.Session;
                 var isReconnect = sessionOpen.IsReconnect;
+                // A new connection starts its save-request ordering counter at 1 again.
+                characterSaveCoordinator.ResetSessionSequence(authOutcome.CharacterId);
 
                 var session = authenticatedSession ?? throw new InvalidOperationException("Authenticated session was not created.");
                 PlayerPersistenceState? loadedPlayerState = null;
@@ -392,6 +396,38 @@ app.Map("/ws", async context => {
                 lock (authenticatedSession!.SyncRoot) {
                     authenticatedSession.LogoutAllowedAtUtc = null;
                 }
+                continue;
+            }
+
+            if (clientMessage.PayloadCase == ClientMessage.PayloadOneofCase.SaveCharacterRequest) {
+                // The save always targets the account and character proven at the handshake, never ids from the packet.
+                long saveAccountId;
+                string saveCharacterId;
+                Guid saveSessionId;
+                string saveWorldId;
+                lock (authenticatedSession!.SyncRoot) {
+                    saveAccountId = authenticatedSession.AccountId;
+                    saveCharacterId = authenticatedSession.CharacterId;
+                    saveSessionId = authenticatedSession.SessionId;
+                    saveWorldId = authenticatedSession.CurrentGameWorldId;
+                }
+
+                // The save itself is not cancelled by a dropped connection: a write that has started completes and is
+                // persisted; only the ACK is lost with the socket.
+                async Task<PlayerPersistenceState?> CaptureForSaveAsync(CancellationToken token) =>
+                    await CapturePlayerPersistenceStateAsync(worldRegistry, saveWorldId, saveSessionId, token);
+                var saveAck = await characterSaveCoordinator.HandleAsync(
+                    saveAccountId,
+                    saveCharacterId,
+                    clientMessage.SaveCharacterRequest,
+                    CaptureForSaveAsync,
+                    CancellationToken.None);
+                if (!saveAck.Success) {
+                    Console.WriteLine(
+                        $"[Server] Save request '{saveAck.RequestId}' for character '{saveCharacterId}' refused: {saveAck.Result}.");
+                }
+
+                EnqueueOutgoingMessage(new ServerMessage { SaveCharacterAck = saveAck });
                 continue;
             }
 

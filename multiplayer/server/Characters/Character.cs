@@ -26,6 +26,7 @@ namespace Server.Characters;
 /// <param name="CreatedAtUtc">Row creation instant (UTC).</param>
 /// <param name="UpdatedAtUtc">Last write instant (UTC).</param>
 /// <param name="LastPlayedAtUtc">Last save from gameplay (UTC), or <see langword="null"/> if it was never played.</param>
+/// <param name="SaveVersion">Monotonically increasing save version (schema v3); every write increments it.</param>
 public sealed record Character(
     string CharacterId,
     long? AccountId,
@@ -36,7 +37,8 @@ public sealed record Character(
     string StateJson,
     DateTimeOffset CreatedAtUtc,
     DateTimeOffset UpdatedAtUtc,
-    DateTimeOffset? LastPlayedAtUtc) {
+    DateTimeOffset? LastPlayedAtUtc,
+    long SaveVersion = 0) {
     /// <summary>True when <paramref name="accountId"/> owns this character; the one ownership test callers should use.</summary>
     /// <remarks>
     /// A character that belongs to nobody (<see cref="AccountId"/> NULL) answers false for every account, so an unclaimed

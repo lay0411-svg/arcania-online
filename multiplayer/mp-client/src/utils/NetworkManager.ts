@@ -58,7 +58,9 @@ import {
     CastEffect,
     WeatherChanged,
     WeatherMode as WeatherModeProto,
+    type SaveCharacterAck,
 } from '../proto/generated/network';
+import { CharacterSaveManager, type CharacterSaveState } from './CharacterSaveManager';
 import { EventBus, type ToastRequestedEvent } from '../game/EventBus';
 import { LOAD_PLAYER_ITEM_APPEARANCE_ASSETS_ON_DEMAND } from '../Config';
 import { runSafeSync } from './SafeEntry';
@@ -145,6 +147,7 @@ import {
     TEMPORARY_EFFECT_EXPIRED_FOR_MONSTER_RECEIVED,
     CAST_EFFECT_RECEIVED,
     OUT_WEATHER_SYNCED,
+    OUT_UI_CHARACTER_SAVE_STATE_CHANGED,
 } from '../constants/EventNames';
 import type { MonsterCatalogEntry } from '../ui/store/MonsterDialog.store';
 import { serverDialogStore } from '../ui/store/ServerDialog.store';
@@ -419,6 +422,8 @@ export class NetworkManager {
     private hasSentAuthentication = false;
     private logoutPending = false;
     private logoutIntervalId: ReturnType<typeof setInterval> | undefined;
+    /** Phase 1-4 save ACK tracking: only a success ACK marks the character saved; failures stay retryable. */
+    private readonly characterSaveManager = new CharacterSaveManager();
     private pendingSpawnProtectionForSelf = false;
     private pendingInitialGameWorldState: InitialGameWorldStateEventData | undefined;
     private latestInventorySnapshot: InventorySnapshotEventData | undefined;
@@ -540,6 +545,10 @@ export class NetworkManager {
                         EventBus.emit(OUT_UI_SET_GAME_WORLDS, []);
                         EventBus.emit(OUT_UI_SET_MONSTERS, []);
                         EventBus.emit(OUT_UI_SET_SPELLS, []);
+                        const saveState = this.characterSaveManager.handleDisconnect();
+                        if (saveState.status === 'retryable') {
+                            EventBus.emit(OUT_UI_CHARACTER_SAVE_STATE_CHANGED, saveState);
+                        }
                         EventBus.emit(SOCKET_DISCONNECTED);
                     });
                 });
@@ -798,6 +807,8 @@ export class NetworkManager {
             return;
         }
         this.logoutPending = true;
+        // Ask the server to persist the character and confirm with an ACK before the connection goes away.
+        this.requestCharacterSave();
         const command = ClientMessage.encode({
             payload: {
                 $case: 'logoutRequest',
@@ -805,6 +816,41 @@ export class NetworkManager {
             },
         }).finish();
         this.sendPacket(command);
+    }
+
+    /**
+     * Sends a SaveCharacterRequest for the authenticated character. The UI must treat the character as saved only after
+     * a success SaveCharacterAck (see getCharacterSaveState / OUT_UI_CHARACTER_SAVE_STATE_CHANGED).
+     */
+    public requestCharacterSave(): void {
+        this.characterSaveManager.beginSave((request) => {
+            if (!this.socket || this.socket.readyState !== WebSocket.OPEN) {
+                return false;
+            }
+            const command = ClientMessage.encode({
+                payload: {
+                    $case: 'saveCharacterRequest',
+                    value: {
+                        requestId: request.requestId,
+                        clientSequence: request.clientSequence,
+                        expectedVersion: request.expectedVersion,
+                    },
+                },
+            }).finish();
+            this.sendPacket(command);
+            return true;
+        });
+        EventBus.emit(OUT_UI_CHARACTER_SAVE_STATE_CHANGED, this.characterSaveManager.getState());
+    }
+
+    /** Retries the last save after a failed ACK or a dropped connection. */
+    public retryCharacterSave(): void {
+        this.requestCharacterSave();
+    }
+
+    /** Latest save state for the UI. */
+    public getCharacterSaveState(): CharacterSaveState {
+        return this.characterSaveManager.getState();
     }
 
     public sendMakeCellOccupiedRequest(x: number, y: number): void {
@@ -1236,6 +1282,9 @@ export class NetworkManager {
                     break;
                 case 'logoutCancelled':
                     this.handleLogoutCancelled();
+                    break;
+                case 'saveCharacterAck':
+                    this.handleSaveCharacterAck(message.payload.value);
                     break;
                 case 'worldsList':
                     this.handleWorldsList(message.payload.value);
@@ -2471,6 +2520,14 @@ export class NetworkManager {
 
     private handlePlayerParalyzed(data: { durationSeconds: number }): void {
         EventBus.emit(PLAYER_PARALYZED_RECEIVED, { durationSeconds: data.durationSeconds });
+    }
+
+    private handleSaveCharacterAck(ack: SaveCharacterAck): void {
+        const state = this.characterSaveManager.handleAck(ack);
+        EventBus.emit(OUT_UI_CHARACTER_SAVE_STATE_CHANGED, state);
+        if (state.status === 'retryable') {
+            console.warn('[NetworkManager] Character save not confirmed:', ack.result, ack.message);
+        }
     }
 
     /** Server cleared pending logout (e.g. combat damage); do not send LogoutCancelledRequest. */

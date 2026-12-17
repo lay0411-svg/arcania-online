@@ -36,11 +36,39 @@ public sealed record NewLegacyCharacter(
 /// <param name="CharacterName">Display name; the service keeps this equal to the stored name so a save cannot rename.</param>
 /// <param name="CharacterNameNormalized">Lookup key for <paramref name="CharacterName"/>.</param>
 /// <param name="SavedAtUtc">Instant of the save (UTC); becomes both the update time and the last-played time.</param>
+/// <param name="ExpectedSaveVersion">
+/// When set, the write only applies if the row is still at this save version (optimistic concurrency: a stale
+/// snapshot cannot overwrite a newer one). Null skips the check and still increments the version.
+/// </param>
 public sealed record SavedCharacterState(
     string StateJson,
     string CharacterName,
     string CharacterNameNormalized,
-    DateTimeOffset SavedAtUtc);
+    DateTimeOffset SavedAtUtc,
+    long? ExpectedSaveVersion = null);
+
+/// <summary>Outcome of an ownership- and version-checked character write.</summary>
+public enum CharacterSaveWriteStatus {
+    /// <summary>The row was written; <see cref="CharacterSaveWriteResult.Character"/> holds the new version.</summary>
+    Saved = 0,
+
+    /// <summary>No such character for this account (missing, unclaimed, or owned by someone else).</summary>
+    NotOwned = 1,
+
+    /// <summary>The row is no longer at the expected save version; nothing was written.</summary>
+    StaleVersion = 2,
+
+    /// <summary>The write would collide with another owned character's name; nothing was written.</summary>
+    NameConflict = 3,
+}
+
+/// <summary>Result of <see cref="ICharacterRepository.SaveOwnedWithVersionAsync"/>.</summary>
+/// <param name="Status">Whether the row was written and, if not, why.</param>
+/// <param name="Character">The stored row after a successful write, or the current row for <see cref="CharacterSaveWriteStatus.StaleVersion"/>; otherwise null.</param>
+public sealed record CharacterSaveWriteResult(CharacterSaveWriteStatus Status, Character? Character) {
+    /// <summary>True when the write landed.</summary>
+    public bool Saved => Status == CharacterSaveWriteStatus.Saved;
+}
 
 /// <summary>
 /// Storage contract for characters, independent of the database engine.
@@ -96,6 +124,22 @@ public interface ICharacterRepository {
     /// <param name="state">New state; the row keeps its id, owner, and creation time.</param>
     /// <returns>The updated row, or <see langword="null"/> when the update was refused because the account does not own it.</returns>
     Task<Character?> SaveOwnedAsync(long accountId, string characterId, SavedCharacterState state, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Writes a character's state with an explicit optimistic-concurrency check, and tells the caller why a write did not
+    /// land (not owned vs stale version). Every successful write increments <c>save_version</c>.
+    /// </summary>
+    /// <param name="accountId">Account the caller has proven it is.</param>
+    /// <param name="characterId">Id from the request.</param>
+    /// <param name="state">New state; <see cref="SavedCharacterState.ExpectedSaveVersion"/> may be set to require a version.</param>
+    /// <param name="expectedSaveVersion">Version the row must still be at; null skips the check.</param>
+    /// <param name="cancellationToken">Cancels the write.</param>
+    Task<CharacterSaveWriteResult> SaveOwnedWithVersionAsync(
+        long accountId,
+        string characterId,
+        SavedCharacterState state,
+        long? expectedSaveVersion,
+        CancellationToken cancellationToken = default);
 
     /// <summary>Finds a character nobody owns yet, by id. Read-only: nothing in this phase can claim one.</summary>
     Task<Character?> FindUnclaimedAsync(string characterId, CancellationToken cancellationToken = default);

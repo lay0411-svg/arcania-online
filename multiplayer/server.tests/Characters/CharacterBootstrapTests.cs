@@ -27,7 +27,7 @@ public sealed class CharacterBootstrapTests {
             root.Path,
             new ManualTimeProvider(AuthTestDefaults.StartUtc));
 
-        Assert.Equal(AccountSchema.CharactersVersion, started.SchemaVersion);
+        Assert.Equal(AccountSchema.CurrentVersion, started.SchemaVersion);
         Assert.True(File.Exists(Path.Combine(root.Path, "Data", "arcania.dev.db")));
         Assert.NotNull(started.Migration);
         Assert.Equal(1, started.Migration!.Migrated);
@@ -59,7 +59,7 @@ public sealed class CharacterBootstrapTests {
 
         var second = await CharacterBootstrap.StartAsync(SettingsWithAuth("Data/arcania.dev.db"), charactersDirectory, root.Path, null);
 
-        Assert.Equal(AccountSchema.CharactersVersion, second.SchemaVersion);
+        Assert.Equal(AccountSchema.CurrentVersion, second.SchemaVersion);
         Assert.NotNull(second.Migration);
         Assert.Equal(0, second.Migration!.Migrated);
         Assert.Equal(1, second.Migration.AlreadyRegistered);
@@ -80,7 +80,7 @@ public sealed class CharacterBootstrapTests {
             root.Path,
             null);
 
-        Assert.Equal(AccountSchema.CharactersVersion, started.SchemaVersion);
+        Assert.Equal(AccountSchema.CurrentVersion, started.SchemaVersion);
         Assert.NotNull(started.Migration);
         Assert.Equal(0, started.Migration!.ScannedFiles);
         Assert.Null(started.MigrationError);

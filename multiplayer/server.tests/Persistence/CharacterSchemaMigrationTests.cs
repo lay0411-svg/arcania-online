@@ -21,14 +21,14 @@ public sealed class CharacterSchemaMigrationTests {
         var characters = store.ReopenCharacters();
         await characters.InitializeAsync();
 
-        Assert.Equal(AccountSchema.CharactersVersion, await characters.GetSchemaVersionAsync());
+        Assert.Equal(AccountSchema.CurrentVersion, await characters.GetSchemaVersionAsync());
         Assert.Equal(before, await ReadAccountUsernamesAsync(store.DatabasePath));
         Assert.True(await TableExistsAsync(store.DatabasePath, AccountSchema.CharactersTable));
 
         // The account still logs in with the password hash it had before the upgrade.
         var account = await store.Accounts.FindByNormalizedUsernameAsync("veteran");
         Assert.NotNull(account);
-        Assert.Equal(AccountSchema.CharactersVersion, await store.Accounts.GetSchemaVersionAsync());
+        Assert.Equal(AccountSchema.CurrentVersion, await store.Accounts.GetSchemaVersionAsync());
     }
 
     [Fact]

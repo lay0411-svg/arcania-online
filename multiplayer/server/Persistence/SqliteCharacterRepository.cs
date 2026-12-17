@@ -32,7 +32,7 @@ public sealed class SqliteCharacterRepository : ICharacterRepository {
 
     private const string SelectColumns =
         "character_id, account_id, character_name, character_name_normalized, legacy_network_id, is_legacy_unclaimed, " +
-        "state_json, created_at_utc, updated_at_utc, last_played_at_utc";
+        "state_json, created_at_utc, updated_at_utc, last_played_at_utc, save_version";
 
     private readonly string connectionString;
 
@@ -95,7 +95,8 @@ public sealed class SqliteCharacterRepository : ICharacterRepository {
             character.StateJson,
             character.CreatedAtUtc,
             character.CreatedAtUtc,
-            LastPlayedAtUtc: null);
+            LastPlayedAtUtc: null,
+            SaveVersion: 0);
     }
 
     /// <inheritdoc />
@@ -161,22 +162,35 @@ public sealed class SqliteCharacterRepository : ICharacterRepository {
 
     /// <inheritdoc />
     public async Task<Character?> SaveOwnedAsync(long accountId, string characterId, SavedCharacterState state, CancellationToken cancellationToken = default) {
+        var result = await SaveOwnedWithVersionAsync(accountId, characterId, state, state.ExpectedSaveVersion, cancellationToken);
+        return result.Saved ? result.Character : null;
+    }
+
+    /// <inheritdoc />
+    public async Task<CharacterSaveWriteResult> SaveOwnedWithVersionAsync(
+        long accountId,
+        string characterId,
+        SavedCharacterState state,
+        long? expectedSaveVersion,
+        CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(state);
         if (accountId <= 0 || !CharacterIds.IsValidId(characterId)) {
-            return null;
+            return new CharacterSaveWriteResult(CharacterSaveWriteStatus.NotOwned, null);
         }
 
         var timestamp = FormatTimestamp(state.SavedAtUtc);
         await using var connection = await OpenAsync(cancellationToken);
         await using (var command = connection.CreateCommand()) {
+            var versionClause = expectedSaveVersion.HasValue ? " AND save_version = $expectedVersion" : string.Empty;
             command.CommandText = $"""
                 UPDATE {AccountSchema.CharactersTable}
                    SET state_json = $state,
                        character_name = $name,
                        character_name_normalized = $nameKey,
                        updated_at_utc = $savedAt,
-                       last_played_at_utc = $savedAt
-                 WHERE character_id = $id AND account_id = $accountId;
+                       last_played_at_utc = $savedAt,
+                       save_version = save_version + 1
+                 WHERE character_id = $id AND account_id = $accountId{versionClause};
                 """;
             command.Parameters.AddWithValue("$state", state.StateJson);
             command.Parameters.AddWithValue("$name", state.CharacterName);
@@ -184,19 +198,28 @@ public sealed class SqliteCharacterRepository : ICharacterRepository {
             command.Parameters.AddWithValue("$savedAt", timestamp);
             command.Parameters.AddWithValue("$id", characterId);
             command.Parameters.AddWithValue("$accountId", accountId);
+            if (expectedSaveVersion.HasValue) {
+                command.Parameters.AddWithValue("$expectedVersion", expectedSaveVersion.Value);
+            }
 
             try {
                 var affected = await command.ExecuteNonQueryAsync(cancellationToken);
                 if (affected == 0) {
-                    return null;
+                    var current = await FindOwnedAsync(accountId, characterId, cancellationToken);
+                    return current is null
+                        ? new CharacterSaveWriteResult(CharacterSaveWriteStatus.NotOwned, null)
+                        : new CharacterSaveWriteResult(CharacterSaveWriteStatus.StaleVersion, current);
                 }
             } catch (SqliteException ex) when (ex.SqliteErrorCode == SqliteConstraintError && ex.SqliteExtendedErrorCode == SqliteUniqueConstraintError) {
                 // The account already owns a character with this name; the row is untouched.
-                return null;
+                return new CharacterSaveWriteResult(CharacterSaveWriteStatus.NameConflict, null);
             }
         }
 
-        return await FindOwnedAsync(accountId, characterId, cancellationToken);
+        var saved = await FindOwnedAsync(accountId, characterId, cancellationToken);
+        return saved is null
+            ? new CharacterSaveWriteResult(CharacterSaveWriteStatus.NotOwned, null)
+            : new CharacterSaveWriteResult(CharacterSaveWriteStatus.Saved, saved);
     }
 
     /// <inheritdoc />
@@ -274,7 +297,8 @@ public sealed class SqliteCharacterRepository : ICharacterRepository {
             character.StateJson,
             character.CreatedAtUtc,
             character.CreatedAtUtc,
-            LastPlayedAtUtc: null);
+            LastPlayedAtUtc: null,
+            SaveVersion: 0);
     }
 
     private async Task<SqliteConnection> OpenAsync(CancellationToken cancellationToken) {
@@ -309,7 +333,8 @@ public sealed class SqliteCharacterRepository : ICharacterRepository {
             stateJson,
             ParseTimestamp(reader, 7),
             ParseTimestamp(reader, 8),
-            reader.IsDBNull(9) ? null : ParseTimestamp(reader, 9));
+            reader.IsDBNull(9) ? null : ParseTimestamp(reader, 9),
+            reader.GetInt64(10));
     }
 
     private static DateTimeOffset ParseTimestamp(SqliteDataReader reader, int ordinal) {

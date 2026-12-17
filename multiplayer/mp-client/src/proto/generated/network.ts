@@ -64,6 +64,25 @@ export enum WeatherMode {
   UNRECOGNIZED = -1,
 }
 
+export enum SaveCharacterResult {
+  SAVE_CHARACTER_RESULT_OK = 0,
+  /** SAVE_CHARACTER_RESULT_INVALID_REQUEST - Missing/oversized request id or bad sequence number. */
+  SAVE_CHARACTER_RESULT_INVALID_REQUEST = 1,
+  /** SAVE_CHARACTER_RESULT_UNAUTHENTICATED - The connection carries no authenticated account/character. */
+  SAVE_CHARACTER_RESULT_UNAUTHENTICATED = 2,
+  /** SAVE_CHARACTER_RESULT_NOT_OWNED - The character does not exist, is unclaimed, or belongs to another account. */
+  SAVE_CHARACTER_RESULT_NOT_OWNED = 3,
+  /** SAVE_CHARACTER_RESULT_INVALID_STATE - The captured state is not storable (missing world, impossible coordinates). */
+  SAVE_CHARACTER_RESULT_INVALID_STATE = 4,
+  /** SAVE_CHARACTER_RESULT_STALE_VERSION - Outdated expected_version or client_sequence; nothing was written and save_version carries the current version. */
+  SAVE_CHARACTER_RESULT_STALE_VERSION = 5,
+  /** SAVE_CHARACTER_RESULT_RATE_LIMITED - Saved too often in a short window; retry later. */
+  SAVE_CHARACTER_RESULT_RATE_LIMITED = 6,
+  /** SAVE_CHARACTER_RESULT_FAILED - The save could not be completed (state unavailable or storage error). */
+  SAVE_CHARACTER_RESULT_FAILED = 7,
+  UNRECOGNIZED = -1,
+}
+
 export interface ClientMessage {
   payload:
     | { $case: "pingRequest"; value: PingRequest }
@@ -107,6 +126,8 @@ export interface ClientMessage {
     | { $case: "weatherChangeRequest"; value: WeatherChangeRequest }
     | { $case: "summonNpcRequest"; value: SummonNpcRequest }
     | { $case: "killAllNpcsRequest"; value: KillAllNpcsRequest }
+    /** Client-initiated character save (Phase 1-4); the server answers with SaveCharacterAck carrying the same request_id. */
+    | { $case: "saveCharacterRequest"; value: SaveCharacterRequest }
     | undefined;
 }
 
@@ -276,6 +297,27 @@ export interface ChangePlayerIdleDirectionRequest {
 }
 
 export interface LogoutCancelledRequest {
+}
+
+/** Client request to persist the server-authoritative character state now (Phase 1-4 save ACK protocol). */
+export interface SaveCharacterRequest {
+  /** Client-generated idempotency key (1..64 chars). A repeat of the same id returns the cached ACK without writing again. */
+  requestId: string;
+  /** Monotonic per-connection counter; a request whose sequence is not newer than the last accepted one is refused as stale. */
+  clientSequence: bigint;
+  /** Save version the client last saw in an ACK (0 = no client-side version expectation). */
+  expectedVersion: bigint;
+}
+
+/** Server answer to SaveCharacterRequest. */
+export interface SaveCharacterAck {
+  requestId: string;
+  success: boolean;
+  /** Stored save_version after a successful save; current version on STALE_VERSION; last known version otherwise. */
+  saveVersion: bigint;
+  result: SaveCharacterResult;
+  clientSequence: bigint;
+  message: string;
 }
 
 export interface AuthenticateRequest {
@@ -467,6 +509,8 @@ export interface ServerMessage {
     | { $case: "npcsEnteredRange"; value: NpcsEnteredRange }
     | { $case: "npcsLeftRange"; value: NpcsLeftRange }
     | { $case: "logoutCancelled"; value: LogoutCancelled }
+    /** Answer to SaveCharacterRequest (Phase 1-4). */
+    | { $case: "saveCharacterAck"; value: SaveCharacterAck }
     | undefined;
 }
 
@@ -1199,6 +1243,9 @@ export const ClientMessage: MessageFns<ClientMessage> = {
       case "killAllNpcsRequest":
         KillAllNpcsRequest.encode(message.payload.value, writer.uint32(330).fork()).join();
         break;
+      case "saveCharacterRequest":
+        SaveCharacterRequest.encode(message.payload.value, writer.uint32(338).fork()).join();
+        break;
     }
     return writer;
   },
@@ -1628,6 +1675,14 @@ export const ClientMessage: MessageFns<ClientMessage> = {
           message.payload = { $case: "killAllNpcsRequest", value: KillAllNpcsRequest.decode(reader, reader.uint32()) };
           continue;
         }
+        case 42: {
+          if (tag !== 338) {
+            break;
+          }
+
+          message.payload = { $case: "saveCharacterRequest", value: SaveCharacterRequest.decode(reader, reader.uint32()) };
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -1987,6 +2042,15 @@ export const ClientMessage: MessageFns<ClientMessage> = {
           message.payload = {
             $case: "killAllNpcsRequest",
             value: KillAllNpcsRequest.fromPartial(object.payload.value),
+          };
+        }
+        break;
+      }
+      case "saveCharacterRequest": {
+        if (object.payload?.value !== undefined && object.payload?.value !== null) {
+          message.payload = {
+            $case: "saveCharacterRequest",
+            value: SaveCharacterRequest.fromPartial(object.payload.value),
           };
         }
         break;
@@ -5355,6 +5419,9 @@ export const ServerMessage: MessageFns<ServerMessage> = {
       case "logoutCancelled":
         LogoutCancelled.encode(message.payload.value, writer.uint32(506).fork()).join();
         break;
+      case "saveCharacterAck":
+        SaveCharacterAck.encode(message.payload.value, writer.uint32(514).fork()).join();
+        break;
     }
     return writer;
   },
@@ -5926,6 +5993,14 @@ export const ServerMessage: MessageFns<ServerMessage> = {
           message.payload = { $case: "logoutCancelled", value: LogoutCancelled.decode(reader, reader.uint32()) };
           continue;
         }
+        case 64: {
+          if (tag !== 514) {
+            break;
+          }
+
+          message.payload = { $case: "saveCharacterAck", value: SaveCharacterAck.decode(reader, reader.uint32()) };
+          continue;
+        }
       }
       if ((tag & 7) === 4 || tag === 0) {
         break;
@@ -6385,6 +6460,12 @@ export const ServerMessage: MessageFns<ServerMessage> = {
       case "logoutCancelled": {
         if (object.payload?.value !== undefined && object.payload?.value !== null) {
           message.payload = { $case: "logoutCancelled", value: LogoutCancelled.fromPartial(object.payload.value) };
+        }
+        break;
+      }
+      case "saveCharacterAck": {
+        if (object.payload?.value !== undefined && object.payload?.value !== null) {
+          message.payload = { $case: "saveCharacterAck", value: SaveCharacterAck.fromPartial(object.payload.value) };
         }
         break;
       }
@@ -13055,6 +13136,202 @@ export const PingResponse: MessageFns<PingResponse> = {
     message.gameWorldQueueLength = object.gameWorldQueueLength ?? 0;
     message.playersInMap = object.playersInMap ?? 0;
     message.pingVariance = object.pingVariance ?? 0;
+    return message;
+  },
+};
+
+function createBaseSaveCharacterRequest(): SaveCharacterRequest {
+  return { requestId: "", clientSequence: 0n, expectedVersion: 0n };
+}
+
+export const SaveCharacterRequest: MessageFns<SaveCharacterRequest> = {
+  encode(message: SaveCharacterRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.requestId !== "") {
+      writer.uint32(10).string(message.requestId);
+    }
+    if (message.clientSequence !== 0n) {
+      if (BigInt.asIntN(64, message.clientSequence) !== message.clientSequence) {
+        throw new globalThis.Error("value provided for field message.clientSequence of type int64 too large");
+      }
+      writer.uint32(16).int64(message.clientSequence);
+    }
+    if (message.expectedVersion !== 0n) {
+      if (BigInt.asIntN(64, message.expectedVersion) !== message.expectedVersion) {
+        throw new globalThis.Error("value provided for field message.expectedVersion of type int64 too large");
+      }
+      writer.uint32(24).int64(message.expectedVersion);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SaveCharacterRequest {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseSaveCharacterRequest();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.requestId = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.clientSequence = reader.int64() as bigint;
+          continue;
+        }
+        case 3: {
+          if (tag !== 24) {
+            break;
+          }
+
+          message.expectedVersion = reader.int64() as bigint;
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  create<I extends Exact<DeepPartial<SaveCharacterRequest>, I>>(base?: I): SaveCharacterRequest {
+    return SaveCharacterRequest.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SaveCharacterRequest>, I>>(object: I): SaveCharacterRequest {
+    const message = createBaseSaveCharacterRequest();
+    message.requestId = object.requestId ?? "";
+    message.clientSequence = (object.clientSequence !== undefined && object.clientSequence !== null)
+      ? BigInt(object.clientSequence)
+      : 0n;
+    message.expectedVersion = (object.expectedVersion !== undefined && object.expectedVersion !== null)
+      ? BigInt(object.expectedVersion)
+      : 0n;
+    return message;
+  },
+};
+
+function createBaseSaveCharacterAck(): SaveCharacterAck {
+  return { requestId: "", success: false, saveVersion: 0n, result: 0, clientSequence: 0n, message: "" };
+}
+
+export const SaveCharacterAck: MessageFns<SaveCharacterAck> = {
+  encode(message: SaveCharacterAck, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
+    if (message.requestId !== "") {
+      writer.uint32(10).string(message.requestId);
+    }
+    if (message.success !== false) {
+      writer.uint32(16).bool(message.success);
+    }
+    if (message.saveVersion !== 0n) {
+      if (BigInt.asIntN(64, message.saveVersion) !== message.saveVersion) {
+        throw new globalThis.Error("value provided for field message.saveVersion of type int64 too large");
+      }
+      writer.uint32(24).int64(message.saveVersion);
+    }
+    if (message.result !== 0) {
+      writer.uint32(32).int32(message.result);
+    }
+    if (message.clientSequence !== 0n) {
+      if (BigInt.asIntN(64, message.clientSequence) !== message.clientSequence) {
+        throw new globalThis.Error("value provided for field message.clientSequence of type int64 too large");
+      }
+      writer.uint32(40).int64(message.clientSequence);
+    }
+    if (message.message !== "") {
+      writer.uint32(50).string(message.message);
+    }
+    return writer;
+  },
+
+  decode(input: BinaryReader | Uint8Array, length?: number): SaveCharacterAck {
+    const reader = input instanceof BinaryReader ? input : new BinaryReader(input);
+    const end = length === undefined ? reader.len : reader.pos + length;
+    const message = createBaseSaveCharacterAck();
+    while (reader.pos < end) {
+      const tag = reader.uint32();
+      switch (tag >>> 3) {
+        case 1: {
+          if (tag !== 10) {
+            break;
+          }
+
+          message.requestId = reader.string();
+          continue;
+        }
+        case 2: {
+          if (tag !== 16) {
+            break;
+          }
+
+          message.success = reader.bool();
+          continue;
+        }
+        case 3: {
+          if (tag !== 24) {
+            break;
+          }
+
+          message.saveVersion = reader.int64() as bigint;
+          continue;
+        }
+        case 4: {
+          if (tag !== 32) {
+            break;
+          }
+
+          message.result = reader.int32() as any;
+          continue;
+        }
+        case 5: {
+          if (tag !== 40) {
+            break;
+          }
+
+          message.clientSequence = reader.int64() as bigint;
+          continue;
+        }
+        case 6: {
+          if (tag !== 50) {
+            break;
+          }
+
+          message.message = reader.string();
+          continue;
+        }
+      }
+      if ((tag & 7) === 4 || tag === 0) {
+        break;
+      }
+      reader.skip(tag & 7);
+    }
+    return message;
+  },
+
+  create<I extends Exact<DeepPartial<SaveCharacterAck>, I>>(base?: I): SaveCharacterAck {
+    return SaveCharacterAck.fromPartial(base ?? ({} as any));
+  },
+  fromPartial<I extends Exact<DeepPartial<SaveCharacterAck>, I>>(object: I): SaveCharacterAck {
+    const message = createBaseSaveCharacterAck();
+    message.requestId = object.requestId ?? "";
+    message.success = object.success ?? false;
+    message.saveVersion = (object.saveVersion !== undefined && object.saveVersion !== null)
+      ? BigInt(object.saveVersion)
+      : 0n;
+    message.result = object.result ?? 0;
+    message.clientSequence = (object.clientSequence !== undefined && object.clientSequence !== null)
+      ? BigInt(object.clientSequence)
+      : 0n;
+    message.message = object.message ?? "";
     return message;
   },
 };

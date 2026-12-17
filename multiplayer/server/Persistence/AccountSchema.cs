@@ -36,13 +36,16 @@ public sealed record SchemaMigration(int Version, string Description, IReadOnlyL
 /// </remarks>
 public static class AccountSchema {
     /// <summary>Current schema version recorded in <c>schema_meta</c>.</summary>
-    public const int CurrentVersion = 2;
+    public const int CurrentVersion = 3;
 
     /// <summary>Version that introduced the account table (Phase 1-1).</summary>
     public const int AccountsVersion = 1;
 
     /// <summary>Version that introduced the character table (Phase 1-2).</summary>
     public const int CharactersVersion = 2;
+
+    /// <summary>Version that added <c>characters.save_version</c> for the save-ACK protocol (Phase 1-4).</summary>
+    public const int SaveVersionColumnVersion = 3;
 
     /// <summary>Table holding one row per account.</summary>
     public const string AccountsTable = "accounts";
@@ -167,10 +170,24 @@ public static class AccountSchema {
         CreateAccountIdIndexSql,
     };
 
+    /// <summary>
+    /// Version 3: a monotonically increasing save version per character row. Every save increments it in the same
+    /// UPDATE that writes <c>state_json</c>, and a save that carries an expected version only matches rows still at
+    /// that version — so an older snapshot can never overwrite a newer one. Existing rows start at 0.
+    /// </summary>
+    public const string AddCharacterSaveVersionSql =
+        "ALTER TABLE characters ADD COLUMN save_version INTEGER NOT NULL DEFAULT 0;";
+
+    /// <summary>Statements that made up version 3 (the character save version).</summary>
+    public static IReadOnlyList<string> SaveVersionStatements { get; } = new[] {
+        AddCharacterSaveVersionSql,
+    };
+
     /// <summary>Schema steps in application order.</summary>
     public static IReadOnlyList<SchemaMigration> Migrations { get; } = new[] {
         new SchemaMigration(AccountsVersion, "account store", AccountsStatements),
         new SchemaMigration(CharactersVersion, "character store", CharactersStatements),
+        new SchemaMigration(SaveVersionColumnVersion, "character save version", SaveVersionStatements),
     };
 
     /// <summary>Every migration statement, flattened; the DDL the store applies to reach <see cref="CurrentVersion"/>.</summary>
