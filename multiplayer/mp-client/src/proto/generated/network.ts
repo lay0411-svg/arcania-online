@@ -279,8 +279,10 @@ export interface LogoutCancelledRequest {
 }
 
 export interface AuthenticateRequest {
-  id: string;
-  characterName: string;
+  /** One-time login ticket issued by POST /auth/login (base64url, 256 bits, short lifetime, single use). */
+  ticket: string;
+  /** Character the account owns, chosen from the list returned by POST /auth/login. */
+  characterId: string;
 }
 
 export interface LogoutRequest {
@@ -3738,16 +3740,16 @@ export const LogoutCancelledRequest: MessageFns<LogoutCancelledRequest> = {
 };
 
 function createBaseAuthenticateRequest(): AuthenticateRequest {
-  return { id: "", characterName: "" };
+  return { ticket: "", characterId: "" };
 }
 
 export const AuthenticateRequest: MessageFns<AuthenticateRequest> = {
   encode(message: AuthenticateRequest, writer: BinaryWriter = new BinaryWriter()): BinaryWriter {
-    if (message.id !== "") {
-      writer.uint32(10).string(message.id);
+    if (message.ticket !== "") {
+      writer.uint32(26).string(message.ticket);
     }
-    if (message.characterName !== "") {
-      writer.uint32(18).string(message.characterName);
+    if (message.characterId !== "") {
+      writer.uint32(34).string(message.characterId);
     }
     return writer;
   },
@@ -3759,20 +3761,20 @@ export const AuthenticateRequest: MessageFns<AuthenticateRequest> = {
     while (reader.pos < end) {
       const tag = reader.uint32();
       switch (tag >>> 3) {
-        case 1: {
-          if (tag !== 10) {
+        case 3: {
+          if (tag !== 26) {
             break;
           }
 
-          message.id = reader.string();
+          message.ticket = reader.string();
           continue;
         }
-        case 2: {
-          if (tag !== 18) {
+        case 4: {
+          if (tag !== 34) {
             break;
           }
 
-          message.characterName = reader.string();
+          message.characterId = reader.string();
           continue;
         }
       }
@@ -3789,8 +3791,8 @@ export const AuthenticateRequest: MessageFns<AuthenticateRequest> = {
   },
   fromPartial<I extends Exact<DeepPartial<AuthenticateRequest>, I>>(object: I): AuthenticateRequest {
     const message = createBaseAuthenticateRequest();
-    message.id = object.id ?? "";
-    message.characterName = object.characterName ?? "";
+    message.ticket = object.ticket ?? "";
+    message.characterId = object.characterId ?? "";
     return message;
   },
 };

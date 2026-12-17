@@ -9,7 +9,7 @@ import {
  * Represents the saved game state structure stored in localStorage.
  */
 interface GameStateStorage {
-    /** Stable client identity used for reconnect authentication */
+    /** Legacy client-chosen id (pre-account handshake). Kept so existing localStorage parses; never sent to the server. */
     networkId?: string;
     /** Last-used character display name from the connect dialog; persisted after a successful login */
     characterName?: string;
@@ -26,7 +26,7 @@ interface GameStateStorage {
  * Provides methods to update individual state fields and save the complete state.
  */
 export class GameStateManager {
-    /** Stable client identity used for reconnect authentication */
+    /** Legacy client-chosen id; Phase 1-3 identifies sessions by the one-time ticket + owned character id instead. */
     private networkId = GameStateManager.createNetworkId();
     /** Last-used character display name from the connect dialog */
     private characterName: string | undefined;

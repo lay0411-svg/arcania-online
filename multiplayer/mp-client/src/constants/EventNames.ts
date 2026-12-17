@@ -65,6 +65,11 @@ export const IN_UI_CONNECT_TO_SERVER = 'ui-connect-to-server';
 export interface ConnectToServerPayload {
     host: string;
     port: number;
+    /** Account username; the server verifies it with the password and issues a one-time ticket. */
+    username: string;
+    /** Account password; used only for the HTTP login request and never persisted or logged. */
+    password: string;
+    /** Character this account owns (or the name for a first character to create). */
     characterName: string;
 }
 

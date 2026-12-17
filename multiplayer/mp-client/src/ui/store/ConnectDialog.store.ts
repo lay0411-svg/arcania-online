@@ -1,11 +1,18 @@
 import { createDialogStore } from './utils';
 
+export interface LastConnectAttempt {
+    username: string;
+    characterName: string;
+    host: string;
+    port: number;
+}
+
 export interface ConnectDialogState {
     isOpen: boolean;
     /** Prefill from GameStateManager when opening the login screen */
     defaultCharacterName: string;
-    /** Last submit attempt; restores fields after a failed connection */
-    lastAttempt: { characterName: string; host: string; port: number } | null;
+    /** Last submit attempt; restores fields after a failed connection (the password is never stored) */
+    lastAttempt: LastConnectAttempt | null;
 }
 
 const initialState: ConnectDialogState = {
@@ -27,6 +34,6 @@ export const openConnectDialogForLogin = (defaultCharacterName: string) => {
     }));
 };
 
-export const setLastConnectAttempt = (attempt: { characterName: string; host: string; port: number }) => {
+export const setLastConnectAttempt = (attempt: LastConnectAttempt) => {
     connectDialogStore.setState((state) => ({ ...state, lastAttempt: attempt }));
 };

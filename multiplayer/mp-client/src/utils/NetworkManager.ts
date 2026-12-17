@@ -414,7 +414,8 @@ export class NetworkManager {
     /** Catalog id → display name from InitialState npc_directory (client maps id to sprite locally). */
     private npcDirectoryByCatalogId = new Map<number, string>();
     private spells: SpellEntry[] = [];
-    private authenticateCharacterName = '';
+    private authenticateTicket = '';
+    private authenticateCharacterId = '';
     private hasSentAuthentication = false;
     private logoutPending = false;
     private logoutIntervalId: ReturnType<typeof setInterval> | undefined;
@@ -451,13 +452,18 @@ export class NetworkManager {
         >
         | undefined;
 
-    constructor(private readonly networkId: string) {
+    constructor() {
     }
 
-    public connect(ip: string, port: number, characterName: string): Promise<void> {
+    /**
+     * Opens the game WebSocket and sends the handshake with the one-time ticket from POST /auth/login and the id of a
+     * character that account owns. Both values are server-issued; the client no longer names itself.
+     */
+    public connect(ip: string, port: number, ticket: string, characterId: string): Promise<void> {
         return new Promise((resolve, reject) => {
             try {
-                this.authenticateCharacterName = characterName.trim();
+                this.authenticateTicket = ticket;
+                this.authenticateCharacterId = characterId;
                 const websocketUrl = `ws://${ip}:${port}/ws`;
                 const socket = new WebSocket(websocketUrl);
                 socket.binaryType = 'arraybuffer';
@@ -518,7 +524,8 @@ export class NetworkManager {
                         this.gameWorlds = [];
                         this.monsters = [];
                         this.spells = [];
-                        this.authenticateCharacterName = '';
+                        this.authenticateTicket = '';
+                        this.authenticateCharacterId = '';
                         this.hasSentAuthentication = false;
                         this.logoutPending = false;
                         this.clearLogoutCountdown();
@@ -1117,8 +1124,8 @@ export class NetworkManager {
             payload: {
                 $case: 'authenticateRequest',
                 value: {
-                    id: this.networkId,
-                    characterName: this.authenticateCharacterName,
+                    ticket: this.authenticateTicket,
+                    characterId: this.authenticateCharacterId,
                 },
             },
         }).finish();

@@ -31,6 +31,8 @@ export function ConnectDialog({
     onBringToFront,
 }: ConnectDialogProps) {
     const { isOpen, defaultCharacterName, lastAttempt } = useStore(connectDialogStore, (s) => s);
+    const [username, setUsername] = useState('');
+    const [password, setPassword] = useState('');
     const [characterName, setCharacterName] = useState('');
     const [host, setHost] = useState('localhost');
     const [portText, setPortText] = useState('1337');
@@ -40,10 +42,13 @@ export function ConnectDialog({
             return;
         }
         const init = lastAttempt ?? {
+            username: '',
             characterName: defaultCharacterName,
             host: 'localhost',
             port: 1337,
         };
+        setUsername(init.username);
+        setPassword('');
         setCharacterName(init.characterName);
         setHost(init.host);
         setPortText(String(init.port));
@@ -52,6 +57,17 @@ export function ConnectDialog({
     const handleConnect = (e: React.MouseEvent) => {
         e.preventDefault();
         e.stopPropagation();
+
+        const trimmedUsername = username.trim();
+        if (trimmedUsername.length === 0) {
+            EventBus.emit(TOAST_REQUESTED, { message: 'Username is required.', severity: 'warning' });
+            return;
+        }
+
+        if (password.length === 0) {
+            EventBus.emit(TOAST_REQUESTED, { message: 'Password is required.', severity: 'warning' });
+            return;
+        }
 
         const trimmedName = characterName.trim();
         if (trimmedName.length === 0) {
@@ -72,6 +88,7 @@ export function ConnectDialog({
         }
 
         setLastConnectAttempt({
+            username: trimmedUsername,
             characterName: trimmedName,
             host: trimmedHost,
             port: portNum,
@@ -80,6 +97,8 @@ export function ConnectDialog({
         EventBus.emit(IN_UI_CONNECT_TO_SERVER, {
             host: trimmedHost,
             port: portNum,
+            username: trimmedUsername,
+            password,
             characterName: trimmedName,
         });
     };
@@ -112,13 +131,33 @@ export function ConnectDialog({
                 }}
             >
                 <label>
+                    Username
+                    <input
+                        type="text"
+                        value={username}
+                        onChange={(ev) => setUsername(ev.target.value)}
+                        style={inputStyle}
+                        autoComplete="username"
+                    />
+                </label>
+                <label>
+                    Password
+                    <input
+                        type="password"
+                        value={password}
+                        onChange={(ev) => setPassword(ev.target.value)}
+                        style={inputStyle}
+                        autoComplete="current-password"
+                    />
+                </label>
+                <label>
                     Character name
                     <input
                         type="text"
                         value={characterName}
                         onChange={(ev) => setCharacterName(ev.target.value)}
                         style={inputStyle}
-                        autoComplete="username"
+                        autoComplete="off"
                     />
                 </label>
                 <label>

@@ -17,11 +17,13 @@ import {
     OUT_UI_SET_SELECTED_MAP,
     PLAYER_ITEM_APPEARANCE_PREFETCH_REQUESTED,
     SOCKET_DISCONNECTED,
+    TOAST_REQUESTED,
 } from '../../constants/EventNames';
 import type { ConnectToServerPayload, PlayerItemAppearancePrefetchEventData } from '../../constants/EventNames';
 import { SPLASH_BACKGROUND_IMAGE_SRC } from '../../constants/SceneOverlays';
 import { EventBus } from '../EventBus';
 import { NetworkManager } from '../../utils/NetworkManager';
+import { createCharacter, loginWithTicket, type AuthCharacter, type LoginSession } from '../../utils/AuthClient';
 import type { InitialGameWorldStateEventData } from '../../Types';
 import { setConnectingDialogOpen } from '../../ui/store/ConnectingDialog.store';
 import { openConnectDialogForLogin, setConnectDialogOpen } from '../../ui/store/ConnectDialog.store';
@@ -82,6 +84,14 @@ export class LoginScreen extends Scene {
 
             // `connect()` resolves when the WebSocket opens; auth runs after that. If the server rejects
             // (e.g. duplicate session), the socket closes without initial state — recover the Connect UI.
+            const failLogin = (message: string) => {
+                this.isConnecting = false;
+                setConnectingDialogOpen(false);
+                setConnectDialogOpen(true);
+                setNetworkManager(this.game, undefined);
+                EventBus.emit(TOAST_REQUESTED, { message, severity: 'error' });
+            };
+
             const handleSocketDisconnectedDuringLogin = () => {
                 if (!this.pendingInitialGameWorldStateListener) {
                     return;
@@ -95,12 +105,49 @@ export class LoginScreen extends Scene {
                 console.warn('[LoginScreen] Connection closed before initial game world state (e.g. auth rejected).');
             };
 
+            // Phase 1-3 handshake: credentials → one-time ticket + owned character list → WebSocket ticket.
+            let authSession: LoginSession | undefined;
+            let chosenCharacter: AuthCharacter | undefined;
+            try {
+                authSession = await loginWithTicket(payload.host, payload.port, payload.username, payload.password);
+                const wanted = payload.characterName.trim().normalize('NFKC').toLowerCase();
+                chosenCharacter = authSession.characters.find(
+                    (character) => character.name.normalize('NFKC').toLowerCase() === wanted,
+                );
+                if (!chosenCharacter) {
+                    if (authSession.characters.length === 0) {
+                        // First character for a fresh account: create it with the verified credentials, then log in
+                        // again to obtain a fresh ticket (the previous one is single-use and was never sent).
+                        const created = await createCharacter(
+                            payload.host,
+                            payload.port,
+                            payload.username,
+                            payload.password,
+                            payload.characterName,
+                        );
+                        authSession = await loginWithTicket(payload.host, payload.port, payload.username, payload.password);
+                        chosenCharacter = authSession.characters.find((character) => character.characterId === created.characterId) ?? created;
+                    } else {
+                        throw new Error(`No character named "${payload.characterName}" on this account.`);
+                    }
+                }
+            } catch (error) {
+                failLogin(error instanceof Error ? error.message : 'Login failed.');
+                return;
+            }
+
+            if (!authSession || !chosenCharacter) {
+                failLogin('Login failed.');
+                return;
+            }
+
+            const loggedInCharacter = chosenCharacter;
             const handleInitialGameWorldStateReceived = (data: InitialGameWorldStateEventData) => {
                 this.clearLoginPendingDisconnectListener();
                 this.pendingInitialGameWorldStateListener = undefined;
                 this.isConnecting = false;
                 setConnectingDialogOpen(false);
-                gsm.setCharacterName(payload.characterName);
+                gsm.setCharacterName(loggedInCharacter.name);
                 setInitialGameWorldState(this.game, {
                     gameWorldId: data.gameWorldId,
                     mapName: `${data.mapName}.amd`,
@@ -140,21 +187,18 @@ export class LoginScreen extends Scene {
             this.pendingInitialGameWorldStateListener = handleInitialGameWorldStateReceived;
             EventBus.once(INITIAL_GAME_WORLD_STATE_RECEIVED, handleInitialGameWorldStateReceived);
 
-            const networkManager = new NetworkManager(gsm.getNetworkId());
+            const networkManager = new NetworkManager();
             setNetworkManager(this.game, networkManager);
 
             try {
-                await networkManager.connect(payload.host, payload.port, payload.characterName);
+                await networkManager.connect(payload.host, payload.port, authSession.ticket, loggedInCharacter.characterId);
                 this.loginPendingDisconnectHandler = handleSocketDisconnectedDuringLogin;
                 EventBus.on(SOCKET_DISCONNECTED, handleSocketDisconnectedDuringLogin);
             } catch (error) {
                 this.clearPendingInitialGameWorldStateListener();
                 this.clearLoginPendingDisconnectListener();
-                this.isConnecting = false;
-                setConnectingDialogOpen(false);
-                setConnectDialogOpen(true);
+                failLogin(error instanceof Error ? error.message : 'Failed to connect to the server.');
                 console.error('[LoginScreen] Failed to connect to the server.', error);
-                setNetworkManager(this.game, undefined);
             }
         };
 
