@@ -494,6 +494,11 @@ export class LoadingScreen extends Scene {
             // GL textures do not all peak at once (avoids iOS Safari memory-pressure reloads).
             for (const asset of spriteAssets) {
                 await loadSpriteAsset(asset);
+                // HBSpriteFile.load already drops the source buffer and closes each decoded sheet;
+                // make sure nothing lingers in the binary cache before the next sprite decodes.
+                if (this.cache.binary.exists(asset.key)) {
+                    this.cache.binary.remove(asset.key);
+                }
                 await new Promise((resolve) => setTimeout(resolve, 0));
             }
         } else {

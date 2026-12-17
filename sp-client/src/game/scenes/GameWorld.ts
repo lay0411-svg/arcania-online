@@ -26,7 +26,7 @@ import { CameraManager } from '../../utils/CameraManager';
 import { getMusicManager, getGameStateManager, getLootManager, setDebugModeEnabled, setDisplayLargeItemsEnabled, setSoundManager } from '../../utils/RegistryUtils';
 import { playerDialogStore } from '../../ui/store/PlayerDialog.store';
 import { MapManager } from '../../utils/MapManager';
-import { clearTilePackCache, ensureMapTilePacksLoaded, prepareMapForGameWorld, shouldLoadMapAssetsOnDemand } from '../../utils/MapAssets';
+import { clearTilePackCache, ensureMapTilePacksLoaded, prepareMapForGameWorld, rebuildMobileMapTilesStreaming, shouldLoadMapAssetsOnDemand, usesStreamingMobileMapBuilder } from '../../utils/MapAssets';
 import { collectEquippedItemAppearanceSpriteBasenamesForPrefetch, loadPlayerItemAppearanceOnDemand } from '../../utils/ItemAssets';
 import { SoundManager } from '../../utils/SoundManager';
 import { getMonsterData, MONSTERS } from '../../constants/Monsters';
@@ -385,8 +385,10 @@ export class GameWorld extends Scene {
         this.mapManager!.startMinimapCapture((map) => {
             map.renderMapObjects(this, true); // Third pass (with trees)
 
-            // Mobile: the tilemap and object atlas are built; drop the large tile pack textures now.
-            if (isLowMemoryProfile()) {
+            // Legacy mobile path (tile packs registered as textures): drop them now that the
+            // tilemap and object atlas are built. The streamed path never registers tile pack
+            // textures, so there is nothing to release.
+            if (isLowMemoryProfile() && !usesStreamingMobileMapBuilder()) {
                 map.releaseTilePackTextures(this);
                 clearTilePackCache(this);
             }
@@ -1151,7 +1153,17 @@ export class GameWorld extends Scene {
         EventBus.on(IN_UI_TOGGLE_RENDER_MAP_TILES, (enabled: boolean) => {
             const currentMap = this.getCurrentMap();
             if (enabled) {
-                if (isLowMemoryProfile()) {
+                if (isLowMemoryProfile() && usesStreamingMobileMapBuilder()) {
+                    // Streamed mobile path: rebuild the tileset canvas without registering tile packs.
+                    void rebuildMobileMapTilesStreaming(this, currentMap)
+                        .then(() => {
+                            if (!this.sys.isActive()) {
+                                return;
+                            }
+                            currentMap.renderMapTiles(this);
+                        })
+                        .catch((error) => console.warn('[GameWorld] Failed to rebuild mobile map tiles:', error));
+                } else if (isLowMemoryProfile()) {
                     // Tile pack textures were released after the initial build; re-fetch if needed.
                     void ensureMapTilePacksLoaded(this, currentMap)
                         .then(() => {

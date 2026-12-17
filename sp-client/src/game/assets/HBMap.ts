@@ -10,6 +10,32 @@ import { MAP_OBJECT_ATLAS_MAP_KEY } from '../../constants/RegistryKeys';
 import { getTextureSizeLimit, isLowMemoryProfile, MOBILE_MAP_ATLAS_PAGE_SIZE } from '../../utils/DeviceProfile';
 
 export const TILE_SIZE = 32; // Each tile is 32x32 pixels
+
+/** One unique ground tile placed in the compact tileset texture. */
+export interface MapTilesetLayoutTile {
+    sprite: number;
+    spriteFrame: number;
+    tilesetIndex: number;
+    destX: number;
+    destY: number;
+}
+
+/** Layout of the compact per-map ground tileset (shared by desktop and streamed mobile builders). */
+export interface MapTilesetLayout {
+    tilesetKey: string;
+    tilesPerRow: number;
+    tilesetRows: number;
+    width: number;
+    height: number;
+    tiles: MapTilesetLayoutTile[];
+}
+
+/** One map-object frame (sprite + frame pair) needed by the current map. */
+export interface MapObjectAtlasPair {
+    key: string;
+    sprite: number;
+    frameIndex: number;
+}
 /**
  * Represents a single tile in the map grid.
  * Contains information about sprites, movement, teleports, farming, and tile type.
@@ -346,51 +372,19 @@ export class HBMap {
             throw new Error('Map must be loaded before painting tiles');
         }
 
-        // Step 1: Identify unique tiles (sprite+frame combinations)
-        const uniqueTilesMap = new Map<string, UniqueTile>();
-        const tileKeys: string[] = []; // Ordered list of tile keys
-
-        // Scan all map tiles to find unique sprite+frame combinations
-        for (let y = 0; y < this.sizeY; y++) {
-            for (let x = 0; x < this.sizeX; x++) {
-                const tile = this.tiles[y][x];
-
-                // Skip tiles with invalid sprite indices
-                if (tile.sprite < 0) {
-                    continue;
-                }
-
-                const tileKey = `${tile.sprite}-${tile.spriteFrame}`;
-
-                if (!uniqueTilesMap.has(tileKey)) {
-                    uniqueTilesMap.set(tileKey, {
-                        sprite: tile.sprite,
-                        spriteFrame: tile.spriteFrame,
-                        tilesetIndex: tileKeys.length
-                    });
-                    tileKeys.push(tileKey);
-                }
-            }
-        }
-
-        const uniqueTileCount = tileKeys.length;
+        // Step 1: Identify unique tiles (sprite+frame combinations) and their tileset grid slots.
+        const layout = this.getTilesetLayout();
+        const uniqueTileCount = layout.tiles.length;
         console.log(`Found ${uniqueTileCount} unique tiles out of ${this.sizeX * this.sizeY} total tiles`);
 
-        // Step 2: Create a compact tileset texture (or reuse if already exists)
-        const tilesetKey = `${this.fileName}-tileset`;
+        // Step 2: Create a compact tileset texture (or reuse if streaming already built it)
+        const tilesetKey = layout.tilesetKey;
 
-        // Check if tileset texture already exists
         if (!scene.textures.exists(tilesetKey)) {
-            // Calculate tileset dimensions (arrange tiles in a grid)
-            const tilesPerRow = Math.ceil(Math.sqrt(uniqueTileCount));
-            const tilesetRows = Math.ceil(uniqueTileCount / tilesPerRow);
-            const tilesetWidth = tilesPerRow * TILE_SIZE;
-            const tilesetHeight = tilesetRows * TILE_SIZE;
-
             const tilesetTexture = scene.textures.createCanvas(
                 tilesetKey,
-                tilesetWidth,
-                tilesetHeight
+                layout.width,
+                layout.height
             );
 
             if (!tilesetTexture) {
@@ -401,7 +395,7 @@ export class HBMap {
             if (!(tilesetSource instanceof HTMLCanvasElement)) {
                 throw new Error('Tileset texture source is not a canvas');
             }
-            
+
             const tilesetCtx = tilesetSource.getContext('2d');
             if (!tilesetCtx) {
                 throw new Error('Failed to get canvas context for tileset');
@@ -411,15 +405,8 @@ export class HBMap {
             tilesetCtx.imageSmoothingEnabled = false;
 
             // Draw each unique tile into the tileset
-            tileKeys.forEach((tileKey, index) => {
-                const uniqueTile = uniqueTilesMap.get(tileKey)!;
+            layout.tiles.forEach((uniqueTile) => {
                 const textureKey = `map-tile-${uniqueTile.sprite}`;
-
-                // Calculate position in tileset (row-major order)
-                const tilesetCol = index % tilesPerRow;
-                const tilesetRow = Math.floor(index / tilesPerRow);
-                const destX = tilesetCol * TILE_SIZE;
-                const destY = tilesetRow * TILE_SIZE;
 
                 if (!scene.textures.exists(textureKey)) {
                     console.warn(`Texture not found: ${textureKey}`);
@@ -462,24 +449,29 @@ export class HBMap {
                         frame.cutY,
                         frame.cutWidth,
                         frame.cutHeight,
-                        destX,
-                        destY,
+                        uniqueTile.destX,
+                        uniqueTile.destY,
                         TILE_SIZE,
                         TILE_SIZE
                     );
                 } catch (error) {
-                    console.warn(`Failed to draw tile ${tileKey} to tileset:`, error);
+                    console.warn(`Failed to draw tile ${uniqueTile.sprite}-${uniqueTile.spriteFrame} to tileset:`, error);
                 }
             });
 
             tilesetTexture.refresh();
 
-            console.log(`Created tileset: ${tilesetWidth}x${tilesetHeight} pixels (${tilesPerRow}x${tilesetRows} tiles)`);
+            console.log(`Created tileset: ${layout.width}x${layout.height} pixels (${layout.tilesPerRow}x${layout.tilesetRows} tiles)`);
         } else {
             console.log(`Reusing existing tileset texture: ${tilesetKey}`);
         }
 
         // Step 3: Create a 2D array for tilemap data
+        const tilesetIndexByKey = new Map<string, number>();
+        for (const uniqueTile of layout.tiles) {
+            tilesetIndexByKey.set(`${uniqueTile.sprite}-${uniqueTile.spriteFrame}`, uniqueTile.tilesetIndex);
+        }
+
         const mapDataArray: number[][] = [];
         for (let y = 0; y < this.sizeY; y++) {
             const row: number[] = [];
@@ -490,12 +482,12 @@ export class HBMap {
                     row.push(-1); // -1 means no tile
                 } else {
                     const tileKey = `${tile.sprite}-${tile.spriteFrame}`;
-                    const uniqueTile = uniqueTilesMap.get(tileKey);
+                    const tilesetIndex = tilesetIndexByKey.get(tileKey);
 
-                    if (uniqueTile) {
+                    if (tilesetIndex !== undefined) {
                         // Phaser tilemap indices are 0-based when using ARRAY_2D format
                         // -1 means empty, 0+ are tile indices
-                        row.push(uniqueTile.tilesetIndex);
+                        row.push(tilesetIndex);
                     } else {
                         row.push(-1);
                     }
@@ -544,6 +536,56 @@ export class HBMap {
         console.log(`Map tiles painted: ${this.sizeX}x${this.sizeY} tiles using ${uniqueTileCount} unique tiles`);
 
         return tilemap;
+    }
+
+    /**
+     * Computes the compact ground tileset layout (first-seen order, row-major grid) used to draw
+     * unique tiles into `{fileName}-tileset`. Shared by renderMapTiles and the streamed mobile builder.
+     */
+    public getTilesetLayout(): MapTilesetLayout {
+        const uniqueTilesMap = new Map<string, { sprite: number; spriteFrame: number; tilesetIndex: number }>();
+        const tileKeys: string[] = [];
+
+        for (let y = 0; y < this.sizeY; y++) {
+            for (let x = 0; x < this.sizeX; x++) {
+                const tile = this.tiles[y][x];
+                if (tile.sprite < 0) {
+                    continue;
+                }
+                const tileKey = `${tile.sprite}-${tile.spriteFrame}`;
+                if (!uniqueTilesMap.has(tileKey)) {
+                    uniqueTilesMap.set(tileKey, {
+                        sprite: tile.sprite,
+                        spriteFrame: tile.spriteFrame,
+                        tilesetIndex: tileKeys.length
+                    });
+                    tileKeys.push(tileKey);
+                }
+            }
+        }
+
+        const uniqueTileCount = tileKeys.length;
+        const tilesPerRow = Math.max(1, Math.ceil(Math.sqrt(uniqueTileCount)));
+        const tilesetRows = Math.max(1, Math.ceil(uniqueTileCount / Math.max(1, tilesPerRow)));
+        const tiles: MapTilesetLayoutTile[] = tileKeys.map((tileKey, index) => {
+            const uniqueTile = uniqueTilesMap.get(tileKey)!;
+            return {
+                sprite: uniqueTile.sprite,
+                spriteFrame: uniqueTile.spriteFrame,
+                tilesetIndex: uniqueTile.tilesetIndex,
+                destX: (index % tilesPerRow) * TILE_SIZE,
+                destY: Math.floor(index / tilesPerRow) * TILE_SIZE,
+            };
+        });
+
+        return {
+            tilesetKey: `${this.fileName}-tileset`,
+            tilesPerRow,
+            tilesetRows,
+            width: tilesPerRow * TILE_SIZE,
+            height: tilesetRows * TILE_SIZE,
+            tiles,
+        };
     }
 
     /**
@@ -1200,18 +1242,12 @@ export class HBMap {
     }
 
     /**
-     * Low-memory (mobile) optimization: packs every map object frame referenced by this map
-     * (including tree shadows) into compact atlas texture pages and registers pivot data.
+     * Unique map-object sprite/frame pairs referenced by this map (tree shadows use sprite + 50),
+     * excluding the static sprites the map renderer always skips.
      */
-    public buildMapObjectAtlas(scene: Phaser.Scene): void {
-        if (this.objectAtlasBuilt) {
-            return;
-        }
-        this.objectAtlasBuilt = true;
-
-        const atlasMap: MapObjectAtlasMap = new Map();
+    public collectObjectAtlasPairs(): MapObjectAtlasPair[] {
         const skippedSprites = new Set([6, 7, 9, 24]);
-        const pairs: Array<{ sprite: number; frameIndex: number; key: string }> = [];
+        const pairs: MapObjectAtlasPair[] = [];
         const seenPairs = new Set<string>();
         const addPair = (sprite: number, frameIndex: number) => {
             const key = `${sprite}-${frameIndex}`;
@@ -1219,7 +1255,7 @@ export class HBMap {
                 return;
             }
             seenPairs.add(key);
-            pairs.push({ sprite, frameIndex, key });
+            pairs.push({ key, sprite, frameIndex });
         };
 
         for (let y = 0; y < this.sizeY; y++) {
@@ -1234,6 +1270,32 @@ export class HBMap {
                 }
             }
         }
+
+        return pairs;
+    }
+
+    /**
+     * Marks the mobile object atlas as already built by the streaming map loader
+     * (buildMobileMapTexturesStreaming) and registers its textures for rendering/cleanup.
+     */
+    public adoptObjectAtlas(scene: Phaser.Scene, atlasTextureKeys: string[], atlasMap: MapObjectAtlasMap): void {
+        this.objectAtlasBuilt = true;
+        this.objectAtlasTextureKeys = atlasTextureKeys;
+        scene.registry.set(MAP_OBJECT_ATLAS_MAP_KEY, atlasMap);
+    }
+
+    /**
+     * Low-memory (mobile) optimization: packs every map object frame referenced by this map
+     * (including tree shadows) into compact atlas texture pages and registers pivot data.
+     */
+    public buildMapObjectAtlas(scene: Phaser.Scene): void {
+        if (this.objectAtlasBuilt) {
+            return;
+        }
+        this.objectAtlasBuilt = true;
+
+        const atlasMap: MapObjectAtlasMap = new Map();
+        const pairs = this.collectObjectAtlasPairs();
 
         if (pairs.length === 0) {
             scene.registry.set(MAP_OBJECT_ATLAS_MAP_KEY, atlasMap);
@@ -1457,10 +1519,4 @@ export class HBMap {
 
         console.log('Map tiles destroyed');
     }
-}
-
-interface UniqueTile {
-    sprite: number;
-    spriteFrame: number;
-    tilesetIndex: number; // Index in our new tileset (0-based)
 }

@@ -4,6 +4,7 @@ import { Game, Scale, WEBGL } from 'phaser';
 import { LoadingScreen } from './scenes/LoadingScreen';
 import { LoginScreen } from './scenes/LoginScreen';
 import { FXAAPostFX } from './pipelines/FXAAPostFX';
+import { isMobileDevice } from '../utils/DeviceProfile';
 
 //  Find out more information about the Game Config at:
 //  https://docs.phaser.io/api-documentation/typedef/types-core#gameconfig
@@ -19,7 +20,10 @@ const config = {
     render: {
         pixelArt: true, // Disable texture smoothing/filtering
         antialias: false, // Disable antialiasing
-        roundPixels: true // Round pixel positions to prevent sub-pixel rendering
+        antialiasGL: false, // Disable MSAA on the WebGL backbuffer too
+        roundPixels: true, // Round pixel positions to prevent sub-pixel rendering
+        // Ask phones for the low-power GPU so the browser keeps the tab within its memory budget.
+        powerPreference: isMobileDevice() ? 'low-power' : 'default'
     },
     scale: {
         mode: Scale.NONE,

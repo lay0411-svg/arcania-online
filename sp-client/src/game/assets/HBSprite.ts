@@ -23,11 +23,17 @@ export enum SpriteType {
     ItemGround = 'ItemGround',
 }
 
-interface DecodedSpriteImage {
+export interface DecodedSpriteImage {
     source: CanvasImageSource;
     width: number;
     height: number;
     close(): void;
+}
+
+/** One decoded sprite sheet slice from an .spr file: frame metadata plus raw PNG bytes. */
+export interface ParsedHBSpriteSheet {
+    frames: HBSpriteFrame[];
+    imageData: Uint8Array;
 }
 
 /**
@@ -576,6 +582,9 @@ export class HBSpriteFile {
         
         for (let spriteSheetIndex = 0; spriteSheetIndex < parsedSprites.length; spriteSheetIndex++) {
             const parsedSprite = parsedSprites[spriteSheetIndex];
+            if (!parsedSprite) {
+                continue;
+            }
             
             const spriteSheetImage = await this.createImageFromPng(
                 parsedSprite.imageData,
@@ -606,8 +615,10 @@ export class HBSpriteFile {
                 );
                 spriteSheets.push(spriteSheet);
             } finally {
-                // Clean up sprite sheet image
+                // Clean up sprite sheet image and drop this sheet's PNG bytes (kept in the file
+                // buffer) so only one decoded sheet is ever held during loading.
                 spriteSheetImage.close();
+                (parsedSprites as Array<ParsedHBSpriteSheet | undefined>)[spriteSheetIndex] = undefined;
             }
         }
         
@@ -682,14 +693,106 @@ export class HBSpriteFile {
      * @throws Error if the PNG data cannot be decoded
      */
     private async createImageFromPng(data: Uint8Array, preferDirectTextureSource: boolean): Promise<DecodedSpriteImage> {
-        try {
-            if (preferDirectTextureSource) {
-                const decodedVideoFrame = await this.tryDecodeWithImageDecoder(data);
-                if (decodedVideoFrame) {
-                    return decodedVideoFrame;
-                }
-            }
+        return decodeSpriteImageFromPng(data, preferDirectTextureSource);
+    }
 
+    private parseSprite(buffer: ArrayBuffer, spriteName: string, tileStartIndex?: number): ParsedHBSpriteSheet[] {
+        return parseHBSpriteBuffer(buffer, spriteName, tileStartIndex);
+    };
+}
+
+/** Splits an .spr buffer into per-sheet frame metadata and PNG byte views (no decoding). */
+export function parseHBSpriteBuffer(buffer: ArrayBuffer, spriteName: string, tileStartIndex?: number): ParsedHBSpriteSheet[] {
+    const view = new DataView(buffer);
+    let offset = 0;
+
+    const spriteCount = readInt16(view, offset);
+    offset += HEADER_SIZE;
+
+    const spriteFramesBySheet = new Array<HBSpriteFrame[]>(spriteCount);
+    const imageLengths = new Array<number>(spriteCount);
+
+    for (let i = 0; i < spriteCount; i += 1)
+    {
+        const frameCount = readInt16(view, offset);
+        offset += 2;
+
+        const imageLength = readInt32(view, offset);
+        offset += 4;
+        imageLengths[i] = imageLength;
+
+        offset += 4; // width (unused in parser)
+        offset += 4; // height (unused in parser)
+        offset += 1; // startLocation placeholder byte
+
+        const textureKey = tileStartIndex !== undefined
+            ? `map-tile-${tileStartIndex + i}`
+            : `${spriteName}-${i}`;
+        const frames = new Array<HBSpriteFrame>(frameCount);
+
+        for (let f = 0; f < frameCount; f += 1)
+        {
+            const left = readInt16(view, offset);
+            offset += 2;
+            const top = readInt16(view, offset);
+            offset += 2;
+            const width = readInt16(view, offset);
+            offset += 2;
+            const height = readInt16(view, offset);
+            offset += 2;
+            const pivotX = readInt16(view, offset);
+            offset += 2;
+            const pivotY = readInt16(view, offset);
+            offset += 2;
+
+            frames[f] = new HBSpriteFrame(
+                left,
+                top,
+                width,
+                height,
+                pivotX,
+                pivotY,
+                textureKey,
+                f
+            );
+        }
+
+        spriteFramesBySheet[i] = frames;
+    }
+
+    const sprites = new Array<ParsedHBSpriteSheet>(spriteCount);
+
+    for (let i = 0; i < spriteCount; i += 1)
+    {
+        offset += 4; // startLocation, not needed for sequential read
+        const imageLength = imageLengths[i];
+        const imageData = new Uint8Array(buffer, offset, imageLength);
+        offset += imageLength;
+
+        sprites[i] = {
+            frames: spriteFramesBySheet[i],
+            imageData
+        };
+    }
+
+    return sprites;
+}
+
+/**
+ * Decodes a sheet PNG once for immediate canvas drawing (atlas/tileset streaming).
+ * The caller MUST call close() as soon as drawing finishes so the decoded bitmap
+ * (and, on the fallback canvas path, its backing store) can be released.
+ */
+export async function decodeSpriteImageFromPng(data: Uint8Array, preferDirectTextureSource: boolean): Promise<DecodedSpriteImage> {
+    try {
+        if (preferDirectTextureSource) {
+            const decodedVideoFrame = await tryDecodeSpriteWithImageDecoder(data);
+            if (decodedVideoFrame) {
+                return decodedVideoFrame;
+            }
+        }
+
+        try {
             const imageBytes = new Uint8Array(data.byteLength);
             imageBytes.set(data);
             const blob = new Blob([imageBytes], { type: 'image/png' });
@@ -700,144 +803,98 @@ export class HBSpriteFile {
                 height: imageBitmap.height,
                 close: () => imageBitmap.close(),
             };
-        } catch (error) {
-            throw new Error(`Failed to decode sprite PNG: ${error instanceof Error ? error.message : String(error)}`);
+        } catch (bitmapError) {
+            // Fallback for browsers without createImageBitmap (older iOS Safari): decode through
+            // an <img> and copy into a 2D canvas, which is zero-sized on close().
+            const fallback = await decodePngViaCanvas(data);
+            if (fallback) {
+                return fallback;
+            }
+            throw bitmapError;
         }
+    } catch (error) {
+        throw new Error(`Failed to decode sprite PNG: ${error instanceof Error ? error.message : String(error)}`);
+    }
+}
+
+async function decodePngViaCanvas(data: Uint8Array): Promise<DecodedSpriteImage | undefined> {
+    if (typeof Image === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+        return undefined;
+    }
+    const bytes = new Uint8Array(data.byteLength);
+    bytes.set(data);
+    const blob = new Blob([bytes], { type: 'image/png' });
+    const objectUrl = URL.createObjectURL(blob);
+    try {
+        const image = new Image();
+        image.src = objectUrl;
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = image.naturalWidth;
+        canvas.height = image.naturalHeight;
+        const ctx = canvas.getContext('2d', { alpha: true });
+        if (!ctx || canvas.width <= 0 || canvas.height <= 0) {
+            canvas.width = 0;
+            canvas.height = 0;
+            return undefined;
+        }
+        ctx.drawImage(image, 0, 0);
+        image.src = '';
+        return {
+            source: canvas,
+            width: canvas.width,
+            height: canvas.height,
+            close: () => {
+                canvas.width = 0;
+                canvas.height = 0;
+            },
+        };
+    } catch {
+        return undefined;
+    } finally {
+        URL.revokeObjectURL(objectUrl);
+    }
+}
+
+async function tryDecodeSpriteWithImageDecoder(data: Uint8Array): Promise<DecodedSpriteImage | undefined> {
+    const ImageDecoderCtor = (globalThis as { ImageDecoder?: new (init: { data: Uint8Array; type: string }) => any }).ImageDecoder;
+
+    if (!ImageDecoderCtor) {
+        return undefined;
     }
 
-    /**
-     * Attempts to decode the PNG with WebCodecs ImageDecoder.
-     * Returns undefined when the API is unavailable or decode fails, so callers can
-     * fall back to the broadly supported createImageBitmap path.
-     */
-    private async tryDecodeWithImageDecoder(data: Uint8Array): Promise<DecodedSpriteImage | undefined> {
-        const ImageDecoderCtor = (globalThis as { ImageDecoder?: new (init: { data: Uint8Array; type: string }) => any }).ImageDecoder;
+    try {
+        const imageBytes = new Uint8Array(data.byteLength);
+        imageBytes.set(data);
+        const decoder = new ImageDecoderCtor({
+            data: imageBytes,
+            type: 'image/png',
+        });
+        const result = await decoder.decode({ frameIndex: 0 });
+        const frame = result.image as {
+            displayWidth?: number;
+            displayHeight?: number;
+            codedWidth?: number;
+            codedHeight?: number;
+            close(): void;
+        } & CanvasImageSource;
+        const width = frame.displayWidth ?? frame.codedWidth;
+        const height = frame.displayHeight ?? frame.codedHeight;
 
-        if (!ImageDecoderCtor) {
+        decoder.close?.();
+
+        if (!width || !height) {
+            frame.close();
             return undefined;
         }
 
-        try {
-            const imageBytes = new Uint8Array(data.byteLength);
-            imageBytes.set(data);
-            const decoder = new ImageDecoderCtor({
-                data: imageBytes,
-                type: 'image/png',
-            });
-            const result = await decoder.decode({ frameIndex: 0 });
-            const frame = result.image as {
-                displayWidth?: number;
-                displayHeight?: number;
-                codedWidth?: number;
-                codedHeight?: number;
-                close(): void;
-            } & CanvasImageSource;
-            const width = frame.displayWidth ?? frame.codedWidth;
-            const height = frame.displayHeight ?? frame.codedHeight;
-
-            decoder.close?.();
-
-            if (!width || !height) {
-                frame.close();
-                return undefined;
-            }
-
-            return {
-                source: frame,
-                width,
-                height,
-                close: () => frame.close(),
-            };
-        } catch {
-            return undefined;
-        }
+        return {
+            source: frame,
+            width,
+            height,
+            close: () => frame.close(),
+        };
+    } catch {
+        return undefined;
     }
-
-    /**
-     * Parses a Helbreath sprite file from binary data.
-     * The format consists of:
-     * - Header: sprite count (2 bytes)
-     * - For each sprite: frame count, image length, dimensions, and frame metadata
-     * - PNG image data for each sprite sheet
-     * 
-     * @param buffer - The binary data of the sprite file
-     * @param spriteName - The name of the sprite (used for texture keys)
-     * @param tileStartIndex - Optional starting index for tile texture naming
-     * @returns Array of objects containing sprite frames and PNG image data for each sprite sheet
-     */
-    private parseSprite(buffer: ArrayBuffer, spriteName: string, tileStartIndex?: number): Array<{ frames: HBSpriteFrame[]; imageData: Uint8Array }> {
-        const view = new DataView(buffer);
-        let offset = 0;
-    
-        const spriteCount = readInt16(view, offset);
-        offset += HEADER_SIZE;
-    
-        const spriteFramesBySheet = new Array<HBSpriteFrame[]>(spriteCount);
-        const imageLengths = new Array<number>(spriteCount);
-    
-        for (let i = 0; i < spriteCount; i += 1)
-        {
-            const frameCount = readInt16(view, offset);
-            offset += 2;
-    
-            const imageLength = readInt32(view, offset);
-            offset += 4;
-            imageLengths[i] = imageLength;
-    
-            offset += 4; // width (unused in parser)
-            offset += 4; // height (unused in parser)
-            offset += 1; // startLocation placeholder byte
-    
-            const textureKey = tileStartIndex !== undefined
-                ? `map-tile-${tileStartIndex + i}`
-                : `${spriteName}-${i}`;
-            const frames = new Array<HBSpriteFrame>(frameCount);
-    
-            for (let f = 0; f < frameCount; f += 1)
-            {
-                const left = readInt16(view, offset);
-                offset += 2;
-                const top = readInt16(view, offset);
-                offset += 2;
-                const width = readInt16(view, offset);
-                offset += 2;
-                const height = readInt16(view, offset);
-                offset += 2;
-                const pivotX = readInt16(view, offset);
-                offset += 2;
-                const pivotY = readInt16(view, offset);
-                offset += 2;
-    
-                frames[f] = new HBSpriteFrame(
-                    left,
-                    top,
-                    width,
-                    height,
-                    pivotX,
-                    pivotY,
-                    textureKey,
-                    f
-                );
-            }
-    
-            spriteFramesBySheet[i] = frames;
-        }
-    
-        const sprites = new Array<{ frames: HBSpriteFrame[]; imageData: Uint8Array }>(spriteCount);
-    
-        for (let i = 0; i < spriteCount; i += 1)
-        {
-            offset += 4; // startLocation, not needed for sequential read
-            const imageLength = imageLengths[i];
-            const imageData = new Uint8Array(buffer, offset, imageLength);
-            offset += imageLength;
-    
-            sprites[i] = {
-                frames: spriteFramesBySheet[i],
-                imageData
-            };
-        }
-    
-        return sprites;
-    };
 }
