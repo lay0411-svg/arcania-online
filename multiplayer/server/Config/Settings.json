@@ -76,6 +76,11 @@
     "passwordMinLength": 8,
     "ticketLifetimeSeconds": 60,
     "trustedProxies": [],
+    "allowedOrigins": [
+      "http://127.0.0.1:8080",
+      "http://localhost:8080",
+      "https://lay0411-svg.github.io"
+    ],
     "loginRateLimit": {
       "ipMaxRequests": 20,
       "ipWindowSeconds": 60,

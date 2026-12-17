@@ -704,6 +704,13 @@ public static class Config {
             }
         }
 
+        try {
+            // Validated here so a typo stops the server instead of silently opening or closing the socket to everyone.
+            Server.Security.WebSocketOriginPolicy.Create(auth.ResolveAllowedOrigins());
+        } catch (FormatException ex) {
+            throw new InvalidOperationException($"auth.allowedOrigins: {ex.Message}", ex);
+        }
+
         if (auth.LoginRateLimit is { } limit) {
             if (limit.IpMaxRequests < AuthLoginRateLimitConfig.MinIpMaxRequests || limit.IpMaxRequests > AuthLoginRateLimitConfig.MaxIpMaxRequests) {
                 throw new InvalidOperationException(
@@ -915,7 +922,12 @@ public record AuthConfig(
     /// </summary>
     string[]? TrustedProxies = null,
     /// <summary>Login rate limiting and temporary lockout settings; JSON <c>auth.loginRateLimit</c>.</summary>
-    AuthLoginRateLimitConfig? LoginRateLimit = null) {
+    AuthLoginRateLimitConfig? LoginRateLimit = null,
+    /// <summary>
+    /// Browser origins allowed to open the game WebSocket (scheme://host[:port]). Empty disables the Origin check;
+    /// JSON <c>auth.allowedOrigins</c>.
+    /// </summary>
+    string[]? AllowedOrigins = null) {
     /// <summary>Default account database, kept beside <c>Chars.dev</c> and ignored by git.</summary>
     public const string DefaultDatabasePath = "Data/arcania.dev.db";
 
@@ -939,6 +951,11 @@ public record AuthConfig(
     /// <summary>Trusted reverse proxy entries (IPs/CIDRs); empty when not configured.</summary>
     public string[] ResolveTrustedProxies() =>
         TrustedProxies?.Where(entry => !string.IsNullOrWhiteSpace(entry)).Select(entry => entry.Trim()).ToArray()
+        ?? Array.Empty<string>();
+
+    /// <summary>Origins allowed to open the WebSocket; empty when not configured (check disabled).</summary>
+    public string[] ResolveAllowedOrigins() =>
+        AllowedOrigins?.Where(entry => !string.IsNullOrWhiteSpace(entry)).Select(entry => entry.Trim()).ToArray()
         ?? Array.Empty<string>();
 
     /// <summary>Effective login rate-limit policy (defaults when the section is absent, values clamped to valid ranges).</summary>
@@ -1124,5 +1141,10 @@ public record SettingsConfig(
     /// <summary>Effective login rate-limit policy from <c>auth.loginRateLimit</c>; defaults when absent.</summary>
     public Server.Auth.LoginRateLimitPolicy ResolveAuthLoginRateLimitPolicy() {
         return (Auth ?? new AuthConfig()).ResolveLoginRateLimitPolicy();
+    }
+
+    /// <summary>Origins allowed to open the game WebSocket, from <c>auth.allowedOrigins</c>.</summary>
+    public string[] ResolveAuthAllowedOrigins() {
+        return (Auth ?? new AuthConfig()).ResolveAllowedOrigins();
     }
 }

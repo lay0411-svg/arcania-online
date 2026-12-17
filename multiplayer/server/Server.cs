@@ -88,6 +88,7 @@ try {
 }
 var loginAttempts = new LoginAttemptGuard(TimeProvider.System, settings.ResolveAuthLoginRateLimitPolicy());
 var clientIpResolver = new ClientIpResolver(settings.ResolveAuthTrustedProxies());
+var webSocketOrigins = WebSocketOriginPolicy.Create(settings.ResolveAuthAllowedOrigins());
 var loginTickets = new LoginTicketService(authServices.Auth, authTickets, characterServices.Service, loginAttempts);
 Console.WriteLine(
     $"[Server] Login protection: {loginAttempts.Policy.IpMaxRequests} requests/{loginAttempts.Policy.IpWindow.TotalSeconds:0}s per address, " +
@@ -95,6 +96,7 @@ Console.WriteLine(
     (clientIpResolver.HasTrustedProxies
         ? $"trusted proxies: {string.Join(", ", clientIpResolver.TrustedProxies.Select(p => $"{p.Network}/{p.PrefixLength}"))}."
         : "trusted proxies: none (X-Forwarded-For ignored)."));
+Console.WriteLine($"[Server] WebSocket {webSocketOrigins.Describe()}.");
 var connectionAuthenticator = new ConnectionAuthenticator(
     authTickets,
     authServices.Accounts,
@@ -196,6 +198,15 @@ app.Map("/ws", async context => {
     if (!context.WebSockets.IsWebSocketRequest) {
         context.Response.StatusCode = StatusCodes.Status400BadRequest;
         await context.Response.WriteAsync("Expected a WebSocket request.");
+        return;
+    }
+
+    // Origin check: a page on a site the operator did not list may not open the game socket.
+    var origin = context.Request.Headers.Origin.ToString();
+    if (webSocketOrigins.Evaluate(origin) != OriginDecision.Allowed) {
+        Console.WriteLine($"[Server] WebSocket handshake refused: origin '{origin}' is not in auth.allowedOrigins.");
+        context.Response.StatusCode = StatusCodes.Status403Forbidden;
+        await context.Response.WriteAsync("That origin may not open a game connection.");
         return;
     }
 
