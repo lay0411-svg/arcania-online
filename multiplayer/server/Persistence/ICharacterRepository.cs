@@ -87,6 +87,9 @@ public interface ICharacterRepository {
     /// <summary>Every character this account owns, ordered by name key.</summary>
     Task<IReadOnlyList<Character>> ListByAccountAsync(long accountId, CancellationToken cancellationToken = default);
 
+    /// <summary>Every character row in the store (owned and unclaimed), ordered by character id; for audits and reports only.</summary>
+    Task<IReadOnlyList<Character>> ListAllAsync(CancellationToken cancellationToken = default);
+
     /// <summary>Writes a character's state, but only when this account owns it.</summary>
     /// <param name="accountId">Account the caller has proven it is.</param>
     /// <param name="characterId">Id from the request.</param>

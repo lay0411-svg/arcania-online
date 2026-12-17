@@ -142,6 +142,24 @@ public sealed class SqliteCharacterRepository : ICharacterRepository {
     }
 
     /// <inheritdoc />
+    public async Task<IReadOnlyList<Character>> ListAllAsync(CancellationToken cancellationToken = default) {
+        await using var connection = await OpenAsync(cancellationToken);
+        await using var command = connection.CreateCommand();
+        command.CommandText = $"""
+            SELECT {SelectColumns} FROM {AccountSchema.CharactersTable}
+             ORDER BY character_id;
+            """;
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+
+        var characters = new List<Character>();
+        while (await reader.ReadAsync(cancellationToken)) {
+            characters.Add(ReadCharacter(reader));
+        }
+
+        return characters;
+    }
+
+    /// <inheritdoc />
     public async Task<Character?> SaveOwnedAsync(long accountId, string characterId, SavedCharacterState state, CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(state);
         if (accountId <= 0 || !CharacterIds.IsValidId(characterId)) {

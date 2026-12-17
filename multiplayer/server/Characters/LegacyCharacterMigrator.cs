@@ -275,7 +275,8 @@ public sealed class LegacyCharacterMigrator {
     }
 
     /// <summary>Reads one save file into the pieces the store needs, or explains why it cannot be registered.</summary>
-    private static bool TryReadLegacyFile(string path, out LegacyFile legacy, out string? problem) {
+    /// <remarks>Shared with <see cref="CharacterStoreAudit"/> so the audit reads a file exactly as the migrator did.</remarks>
+    internal static bool TryReadLegacyFile(string path, out LegacyFile legacy, out string? problem) {
         legacy = default!;
         problem = null;
 
@@ -348,5 +349,5 @@ public sealed class LegacyCharacterMigrator {
     }
 
     /// <summary>One candidate save file, already read and validated.</summary>
-    private sealed record LegacyFile(string LegacyNetworkId, string CharacterName, string StateJson);
+    internal sealed record LegacyFile(string LegacyNetworkId, string CharacterName, string StateJson);
 }
