@@ -22,10 +22,9 @@ public sealed record CharacterServices(
 /// </summary>
 /// <remarks>
 /// <para>
-/// Phase 1-2 deliberately stops short of moving login onto the store. A player still authenticates with the client-supplied
-/// network id and still loads and saves <c>Chars.dev/{networkId}.json</c>; this bootstrap only makes the store ready and
-/// preserves the old files as unclaimed characters. That is also why a migration failure is logged rather than fatal: the
-/// game must keep working even if a legacy file is unreadable.
+/// Phase 1-3 makes this store the single source of character reads and saves; the bootstrap still preserves every existing
+/// JSON save as an unclaimed character (never guessing an owner). A migration failure is logged rather than fatal: the
+/// game must keep working even if a legacy file is unreadable, and the audit reports what was skipped.
 /// </para>
 /// <para>
 /// The database path is resolved exactly the way <see cref="AuthBootstrap"/> resolves it, so both halves of the store are
@@ -66,8 +65,8 @@ public static class CharacterBootstrap {
         try {
             migration = await migrator.MigrateAsync(charactersDirectory, cancellationToken);
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or Microsoft.Data.Sqlite.SqliteException) {
-            // A legacy directory that cannot be read or backed up must not stop the server: the JSON save path is still
-            // the source of truth in this phase.
+            // A legacy directory that cannot be read or backed up must not stop the server: the SQLite store is the source
+            // of truth, and the read-only audit reports any legacy file that could not be scanned.
             migrationError = ex.Message;
             write($"character migration skipped: {ex.Message}");
         }

@@ -17,7 +17,7 @@ namespace Server.Characters;
 /// </para>
 /// <para>
 /// <b>A save cannot rename a character.</b> Whatever <see cref="PlayerPersistenceState.CharacterName"/> the caller wrote
-/// is replaced with the name already stored, which is the same rule the JSON save path applies on login: knowing a
+/// is replaced with the name already stored, which is the same rule the server applies on login: knowing a
 /// character is not a licence to change who it is.
 /// </para>
 /// </remarks>

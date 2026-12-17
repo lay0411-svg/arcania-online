@@ -7,17 +7,17 @@ namespace Server.Security;
 /// Reconnect-takeover defence for the reconnect grace window.
 /// </summary>
 /// <remarks>
-/// The bundled handshake trusts a client-supplied network id, so anyone who learns (or guesses) another player's id
-/// could previously reattach that player's still-in-grace session and take over their character for the remaining
-/// window. The protocol has no token to prove the reattaching socket is the same client, and it cannot be changed here
-/// without breaking existing clients, so this is a temporary, best-effort check: a reconnect is only accepted from the
-/// same network address the session authenticated from.
+/// The pre-account handshake trusted a client-supplied network id, so anyone who learns (or guesses) another player's id
+/// could previously reattach that player's still-in-grace session and take over their character. Phase 1-3 removed that
+/// id entirely (the handshake requires a one-time login ticket, and the session key is the server-verified character id),
+/// so a reattach already has to prove the same account with a fresh ticket. This address check is kept as defence in depth:
+/// a reconnect is only accepted from the same network address the session authenticated from.
 /// <para>
 /// <b>Known limits.</b> Players behind one NAT (a household, a café, a mobile carrier CGNAT) share an address, so a
 /// client on the same address can still take over. IPv6 addresses rotate their interface identifier, so the check
 /// compares the routed /64 prefix rather than the full address; a client that moves network or changes prefix must wait
-/// out the grace window (at most a few seconds) and log in fresh. The real fix is the Phase 1 account/token handshake,
-/// which should replace this policy rather than be layered on top of it.
+/// out the grace window (at most a few seconds) and log in fresh. The ticket handshake (Phase 1-3) is the primary
+/// guard; this address check remains as an extra layer for reattaches.
 /// </para>
 /// </remarks>
 public static class ReconnectAddressPolicy {

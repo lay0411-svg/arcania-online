@@ -1,8 +1,8 @@
 namespace Server.Auth;
 
 /// <summary>
-/// Account registration and credential checking — the server-side replacement for trusting the id a client sends in
-/// <c>AuthenticateRequest</c>.
+/// Account registration and credential checking — used by the HTTP login route, which exchanges valid credentials for a
+/// one-time WebSocket ticket (Phase 1-3) instead of trusting an id a client sends.
 /// </summary>
 /// <remarks>
 /// Kept free of WebSocket, HTTP, and database types so it can be driven directly from tests and reused by whatever

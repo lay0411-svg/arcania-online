@@ -152,8 +152,8 @@ public static class SessionAuthenticator {
     /// who comes back after the grace window is not blocked by their own stale entry.
     /// </summary>
     /// <remarks>
-    /// Public so <c>Server.cs</c> can re-check after it replaces a client-supplied name with the name stored with the
-    /// character: the first check runs before that replacement, so a stored name could otherwise enter twice.
+    /// The session key (since Phase 1-3 the server-verified character id) already isolates one character per session;
+    /// this check keeps the display name unique among live and grace-window sessions as well.
     /// </remarks>
     public static bool IsCharacterNameInUse(
         string characterName,

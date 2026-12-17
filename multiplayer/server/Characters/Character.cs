@@ -8,7 +8,7 @@ namespace Server.Characters;
 /// <remarks>
 /// <para>
 /// <see cref="AccountId"/> is <see langword="null"/> only for a character that came from a pre-account JSON save and has
-/// not been claimed by anyone. Nothing in Phase 1-2 claims one: guessing an owner for an old file is exactly the kind of
+/// not been claimed by anyone. Nothing in Phases 1-2 or 1-3 claims one: guessing an owner for an old file is exactly the kind of
 /// decision that must be made by a person, not by a startup routine.
 /// </para>
 /// <para>

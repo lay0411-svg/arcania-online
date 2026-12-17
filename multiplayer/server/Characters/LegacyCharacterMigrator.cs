@@ -45,10 +45,11 @@ public sealed record LegacyRestoreReport(
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>The files stay where they are and stay authoritative.</b> Phase 1-2 does not move login onto the store yet, so the
-/// running server keeps reading and writing those JSON files exactly as before. What this migrator adds is a row per file
-/// in the character table, marked unclaimed (<c>account_id</c> NULL), so ownership can be attached deliberately later.
-/// It never guesses an owner: an old file whose name happens to look like an account name proves nothing.
+/// <b>The legacy files stay where they are but are no longer authoritative.</b> Since Phase 1-3 the running server reads
+/// and writes characters only in the SQLite store; the JSON files are kept untouched (and backed up first) for recovery
+/// and comparison by <see cref="CharacterStoreAudit"/>. What this migrator adds is a row per file in the character table,
+/// marked unclaimed (<c>account_id</c> NULL), so ownership can be attached deliberately later. It never guesses an owner:
+/// an old file whose name happens to look like an account name proves nothing.
 /// </para>
 /// <para>
 /// <b>Nothing is written before the backup is verified.</b> The whole directory is copied to

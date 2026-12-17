@@ -3,14 +3,14 @@ using System.Text;
 namespace Server.Security;
 
 /// <summary>
-/// One place that turns the identity strings a client sends in <c>AuthenticateRequest</c> into the canonical form the
-/// server keys everything on (sessions, GM allowlist, character save files).
+/// One place that canonicalizes the identity strings the server keys sessions and character names on.
 /// </summary>
 /// <remarks>
-/// The bundled authentication is deliberately minimal: the client names itself. That makes the raw string unsafe to use
-/// as an identity — <c>"GM-1"</c>, <c>"gm-1"</c> and <c>"  GM-1  "</c> are the same person, and using them verbatim
-/// created duplicate sessions for one player and multi-case save files for one character. Everything that compares or
-/// stores a network id goes through <see cref="NormalizeNetworkId"/> so one player is always one session and one file.
+/// Since Phase 1-3 the client no longer names itself: the WebSocket handshake proves an account with a one-time ticket
+/// and the session key is the server-verified character id (<c>AuthenticateRequest.ticket</c> + <c>character_id</c>).
+/// These helpers remain for the canonical character-name rules (<see cref="TryNormalizeCharacterName"/>) and for the
+/// session key format the previous phases introduced; everything that compares or stores an identity goes through the
+/// same normalization so one player is always one session.
 /// </remarks>
 public static class PlayerIdentity {
     /// <summary>
@@ -33,8 +33,8 @@ public static class PlayerIdentity {
         return string.IsNullOrEmpty(networkId) ? string.Empty : networkId.Trim().ToLowerInvariant();
     }
 
-    /// <summary>Validates and canonicalizes an authenticate network id.</summary>
-    /// <param name="raw">Value from <c>AuthenticateRequest.id</c>.</param>
+    /// <summary>Validates and canonicalizes a session identity key.</summary>
+    /// <param name="raw">Candidate key (since Phase 1-3 the server-verified character id, never a client claim).</param>
     /// <param name="normalized">Canonical id to use as the session key; empty when validation fails.</param>
     /// <param name="error">Client-facing reason when validation fails; null on success.</param>
     public static bool TryNormalizeNetworkId(string? raw, out string normalized, out string? error) {
@@ -94,10 +94,10 @@ public static class PlayerIdentity {
     }
 
     /// <summary>
-    /// Validates and canonicalizes a character display name from <c>AuthenticateRequest.character_name</c>: required,
-    /// no control characters, whitespace collapsed, length capped by <see cref="MaxCharacterNameLength"/>.
+    /// Validates and canonicalizes a character display name: required, no control characters, whitespace collapsed,
+    /// length capped by <see cref="MaxCharacterNameLength"/>.
     /// </summary>
-    /// <param name="raw">Value from the authenticate request or a stored save file.</param>
+    /// <param name="raw">Value from a character row, a legacy save file, or a character-creation request.</param>
     /// <param name="normalized">Canonical name to store and show; empty when validation fails.</param>
     /// <param name="error">Client-facing reason when validation fails; null on success.</param>
     public static bool TryNormalizeCharacterName(string? raw, out string normalized, out string? error) {
