@@ -480,6 +480,10 @@ export class Player extends GameObject {
      * When attackMode is true: IdleCombatMode. When false: IdlePeaceMode.
      */
     public switchToIdle(): void {
+        // Any transition back to idle ends a dash; a dash that reached its destination cell (or was
+        // cancelled) never passes through processMovement(), so it must be cleared here as well.
+        this.dashMode = false;
+        this.dashDamageDealt = false;
         const idleState = this.attackMode ? PlayerState.IdleCombatMode : PlayerState.IdlePeaceMode;
         this.switchPlayerState(idleState, true);
     }
@@ -796,6 +800,11 @@ export class Player extends GameObject {
         return this.appearanceManager.getGender();
     }
 
+    /** Returns the direction the player is currently facing. */
+    public getFacingDirection(): Direction {
+        return this.direction;
+    }
+
     /**
      * Resurrects the player: restores HP, recreates shadow, switches to IdlePeaceMode.
      * Called when user clicks Resurrect in the death dialog.
@@ -846,6 +855,8 @@ export class Player extends GameObject {
      */
     private applyInterruptDamage(): void {
         this.attackTarget = undefined;
+        this.dashMode = false;
+        this.dashDamageDealt = false;
 
         // Cancel pending spell when interrupted by damage - reset cursor to regular state
         if (this.hasPendingSpell()) {
@@ -878,6 +889,8 @@ export class Player extends GameObject {
         }
 
         this.attackTarget = undefined;
+        this.dashMode = false;
+        this.dashDamageDealt = false;
 
         // Cancel pending spell when interrupted by damage - reset cursor to regular state
         if (this.hasPendingSpell()) {
@@ -1023,6 +1036,8 @@ export class Player extends GameObject {
      * Starts the melee attack animation facing the monster.
      */
     private startAttack(monster: Monster): void {
+        this.dashMode = false;
+        this.dashDamageDealt = false;
         this.cancelMovement();
         this.attackTarget = monster;
 
@@ -1053,6 +1068,8 @@ export class Player extends GameObject {
      * No damage is delivered; armaments are hidden during the animation.
      */
     private startBowStance(monster: Monster): void {
+        this.dashMode = false;
+        this.dashDamageDealt = false;
         this.cancelMovement();
         this.attackTarget = monster;
 
@@ -1233,6 +1250,11 @@ export class Player extends GameObject {
      * Overrides update to handle attack and take damage animation completion.
      */
     public override update(delta: number): void {
+        if (this.dashMode && !this.isMoving) {
+            // Safety net: a dash only lives while its one-cell dash movement is in flight.
+            this.dashMode = false;
+            this.dashDamageDealt = false;
+        }
         if (this.isDead) {
             EventBus.emit(NATIVE_OVERLAY_HEALTH_BAR_HIDDEN);
             const accessoryAssetIndex = this.appearanceManager.getAccessoryAssetIndex();

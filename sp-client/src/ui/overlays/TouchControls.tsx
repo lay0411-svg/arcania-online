@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useStore } from '@tanstack/react-store';
 import { EventBus } from '../../game/EventBus';
 import { IN_UI_TOUCH_ATTACK, IN_UI_TOUCH_MOVE } from '../../constants/EventNames';
@@ -169,14 +169,18 @@ export function TouchControls() {
 function Joystick() {
     const baseRef = useRef<HTMLDivElement | null>(null);
     const pointerIdRef = useRef<number | null>(null);
+    const touchIdRef = useRef<number | null>(null);
     const [knob, setKnob] = useState({ x: 0, y: 0 });
 
-    const updateFromClientPoint = (clientX: number, clientY: number) => {
+    const updateFromClientPoint = useCallback((clientX: number, clientY: number) => {
         const base = baseRef.current;
         if (!base) {
             return;
         }
         const rect = base.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) {
+            return;
+        }
         const centerX = rect.left + rect.width / 2;
         const centerY = rect.top + rect.height / 2;
         const radius = Math.max(16, rect.width / 2 - 22);
@@ -196,16 +200,93 @@ function Joystick() {
         } else {
             EventBus.emit(IN_UI_TOUCH_MOVE, { active: true, dx: nx, dy: ny });
         }
-    };
+    }, []);
 
-    const release = () => {
-        if (pointerIdRef.current === null) {
-            return;
-        }
-        pointerIdRef.current = null;
+    const release = useCallback(() => {
         setKnob({ x: 0, y: 0 });
         EventBus.emit(IN_UI_TOUCH_MOVE, { active: false, dx: 0, dy: 0 });
-    };
+    }, []);
+
+    // Touch input is handled with native Touch Events (passive: false + preventDefault).
+    // iOS Safari does not reliably honour `touch-action: none` for Pointer Events and can fire
+    // `pointercancel` as soon as the finger moves, killing a React pointer-driven drag; raw touch
+    // listeners with preventDefault keep the gesture away from the browser. Pointer Events are
+    // kept only for mouse/pen pointers.
+    useEffect(() => {
+        const base = baseRef.current;
+        if (!base) {
+            return;
+        }
+        const findTrackedTouch = (list: TouchList): Touch | null => {
+            const id = touchIdRef.current;
+            if (id === null) {
+                return null;
+            }
+            for (let i = 0; i < list.length; i++) {
+                if (list[i].identifier === id) {
+                    return list[i];
+                }
+            }
+            return null;
+        };
+        const handleTouchStart = (event: TouchEvent) => {
+            if (touchIdRef.current !== null) {
+                return; // only the first finger controls the stick
+            }
+            const touch = event.changedTouches[0];
+            if (!touch) {
+                return;
+            }
+            if (event.cancelable) {
+                event.preventDefault();
+            }
+            touchIdRef.current = touch.identifier;
+            updateFromClientPoint(touch.clientX, touch.clientY);
+        };
+        const handleTouchMove = (event: TouchEvent) => {
+            if (touchIdRef.current === null) {
+                return;
+            }
+            const touch = findTrackedTouch(event.touches) ?? findTrackedTouch(event.changedTouches);
+            if (!touch) {
+                return;
+            }
+            if (event.cancelable) {
+                event.preventDefault();
+            }
+            updateFromClientPoint(touch.clientX, touch.clientY);
+        };
+        const handleTouchEnd = (event: TouchEvent) => {
+            if (touchIdRef.current === null || !findTrackedTouch(event.changedTouches)) {
+                return;
+            }
+            if (event.cancelable) {
+                event.preventDefault();
+            }
+            touchIdRef.current = null;
+            release();
+        };
+        const handleTouchCancel = (event: TouchEvent) => {
+            if (touchIdRef.current === null || !findTrackedTouch(event.changedTouches)) {
+                return;
+            }
+            touchIdRef.current = null;
+            release();
+        };
+        base.addEventListener('touchstart', handleTouchStart, { passive: false });
+        // Move/end on window so dragging the finger outside the stick keeps tracking it.
+        window.addEventListener('touchmove', handleTouchMove, { passive: false });
+        window.addEventListener('touchend', handleTouchEnd, { passive: false });
+        window.addEventListener('touchcancel', handleTouchCancel, { passive: false });
+        return () => {
+            base.removeEventListener('touchstart', handleTouchStart);
+            window.removeEventListener('touchmove', handleTouchMove);
+            window.removeEventListener('touchend', handleTouchEnd);
+            window.removeEventListener('touchcancel', handleTouchCancel);
+            touchIdRef.current = null;
+            pointerIdRef.current = null;
+        };
+    }, [updateFromClientPoint, release]);
 
     return (
         <div
@@ -214,6 +295,9 @@ function Joystick() {
             role="application"
             aria-label="이동 조이스틱"
             onPointerDown={(e) => {
+                if (e.pointerType === 'touch') {
+                    return; // handled by the native touch listeners above
+                }
                 e.preventDefault();
                 pointerIdRef.current = e.pointerId;
                 try {
@@ -224,24 +308,36 @@ function Joystick() {
                 updateFromClientPoint(e.clientX, e.clientY);
             }}
             onPointerMove={(e) => {
-                if (pointerIdRef.current !== e.pointerId) {
+                if (e.pointerType === 'touch' || pointerIdRef.current !== e.pointerId) {
                     return;
                 }
                 e.preventDefault();
                 updateFromClientPoint(e.clientX, e.clientY);
             }}
             onPointerUp={(e) => {
+                if (e.pointerType === 'touch') {
+                    return;
+                }
                 if (pointerIdRef.current === e.pointerId) {
+                    pointerIdRef.current = null;
                     release();
                 }
             }}
             onPointerCancel={(e) => {
+                if (e.pointerType === 'touch') {
+                    return;
+                }
                 if (pointerIdRef.current === e.pointerId) {
+                    pointerIdRef.current = null;
                     release();
                 }
             }}
             onLostPointerCapture={(e) => {
+                if (e.pointerType === 'touch') {
+                    return;
+                }
                 if (pointerIdRef.current === e.pointerId) {
+                    pointerIdRef.current = null;
                     release();
                 }
             }}

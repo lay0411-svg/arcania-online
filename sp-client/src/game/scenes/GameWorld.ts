@@ -8,7 +8,7 @@ import { ArrowProjectile, isArrowProjectileTarget } from '../effects/ArrowProjec
 import { NPC } from '../objects/NPC';
 import { HBMap, TILE_SIZE } from '../assets/HBMap';
 import { EventBus } from '../EventBus';
-import { canvasToScreenPosition, convertWorldPosToPixelPos, convertPixelPosToWorldPos, getNextDirection, Direction, findMovableLocation, getDistance, isCellMovable } from '../../utils/CoordinateUtils';
+import { canvasToScreenPosition, convertWorldPosToPixelPos, convertPixelPosToWorldPos, getNextDirection, getDirectionFromScreenSector, getDirectionOffset, Direction, findMovableLocation, getDistance, isCellMovable } from '../../utils/CoordinateUtils';
 import { getObjectsNearPixel, getObjectsAtWorldCell } from '../../utils/SpatialGrid';
 import {
     DEPTH_MULTIPLIER,
@@ -103,7 +103,12 @@ import type { Effect } from '../../constants/Items';
 import { CastManager } from '../../utils/CastManager';
 import { WeatherManager } from '../../utils/WeatherManager';
 import { mapDialogStore } from '../../ui/store/MapDialog.store';
-import { isLowMemoryProfile } from '../../utils/DeviceProfile';
+import { isLowMemoryProfile, isTouchDevice } from '../../utils/DeviceProfile';
+
+/** Touch casting: monsters up to this many cells away are auto-targeted. */
+const TOUCH_CAST_TARGET_RANGE = 12;
+/** Touch casting: cells straight ahead of the player when no monster is near. */
+const TOUCH_CAST_FALLBACK_AHEAD_CELLS = 4;
 
 /**
  * Main game scene. Manages player, monsters, NPCs, ground items, map, camera, input,
@@ -156,6 +161,8 @@ export class GameWorld extends Scene {
     private touchAttackQueued = false;
     /** Logs the first accepted touch movement command after each joystick press */
     private touchMoveLogged = false;
+    /** Touch UI: confirm the pending spell automatically once the cast animation reaches CastReady */
+    private touchAutoCastPending = false;
 
     // ---- Auto battle (AUTO) state ----
     /** Whether the AUTO toggle is active (continues until toggled off). */
@@ -174,6 +181,8 @@ export class GameWorld extends Scene {
     private autoCombatPathRecomputeAt = 0;
     /** Monster ID -> scene time until which auto battle skips it (no path found). */
     private autoCombatSkippedIds: Map<number, number> = new Map();
+    /** Last time an auto battle retreat was logged (throttles the log). */
+    private autoCombatRetreatLoggedAt = 0;
 
     // ---- Default field monster state ----
     /** IDs of monsters spawned automatically as field monsters (eligible for respawn). */
@@ -192,6 +201,7 @@ export class GameWorld extends Scene {
         this.initializationStarted = false;
         this.framesUntilOverlayRemoval = 0;
         this.loadingMap = true;
+        this.touchAutoCastPending = false;
         this.autoCombat = false;
         resetAutoCombatState();
         this.autoCombatResumeAt = 0;
@@ -201,6 +211,7 @@ export class GameWorld extends Scene {
         this.autoCombatPathTargetId = undefined;
         this.autoCombatPathRecomputeAt = 0;
         this.autoCombatSkippedIds.clear();
+        this.autoCombatRetreatLoggedAt = 0;
         this.fieldMonsterIds.clear();
         this.pendingFieldRespawns = [];
 
@@ -255,6 +266,7 @@ export class GameWorld extends Scene {
             this.handleLeftMouseButton();
             this.handleRightMouseButton();
             this.handleTouchMovement();
+            this.updateTouchAutoCast();
             if (this.touchAttackQueued) {
                 this.handleTouchAttack();
             }
@@ -292,6 +304,7 @@ export class GameWorld extends Scene {
         this.touchMove = { active: false, dx: 0, dy: 0 };
         this.touchAttackQueued = false;
         this.touchMoveLogged = false;
+        this.touchAutoCastPending = false;
         this.autoCombat = false;
         this.autoCombatResumeAt = 0;
         this.nextAutoCombatThink = 0;
@@ -300,6 +313,7 @@ export class GameWorld extends Scene {
         this.autoCombatPathTargetId = undefined;
         this.autoCombatPathRecomputeAt = 0;
         this.autoCombatSkippedIds.clear();
+        this.autoCombatRetreatLoggedAt = 0;
         this.fieldMonsterIds.clear();
         this.pendingFieldRespawns = [];
         resetAutoCombatState();
@@ -1041,8 +1055,91 @@ export class GameWorld extends Scene {
 
     private setupSpellRequestListener(): void {
         EventBus.on(IN_UI_CAST_SPELL, (data: CastSpellEvent) => {
-            this.player?.requestCast(data.spellId, data.useCastAnimation ?? false);
+            if (!this.player) {
+                return;
+            }
+            const useCastAnimation = data.useCastAnimation ?? false;
+            if (isTouchDevice()) {
+                // Phones/tablets cannot easily "press cast, then click the world to aim": cast
+                // right away at the nearest monster (or straight ahead when none is nearby).
+                this.castTouchSpell(data.spellId, useCastAnimation);
+                return;
+            }
+            this.player.requestCast(data.spellId, useCastAnimation);
         });
+    }
+
+    /**
+     * Touch UI spell cast: picks the target automatically and confirms it without a second tap.
+     * With the cast animation enabled, confirmation happens once the CastReady state is reached.
+     */
+    private castTouchSpell(spellId: number, useCastAnimation: boolean): void {
+        if (!this.player || this.loadingMap) {
+            return;
+        }
+        this.player.requestCast(spellId, useCastAnimation);
+        if (!this.player.hasPendingSpell()) {
+            return;
+        }
+        if (useCastAnimation) {
+            this.touchAutoCastPending = true;
+            return;
+        }
+        this.touchAutoCastPending = false;
+        const target = this.pickTouchCastTargetPixel();
+        this.player.onLeftClickAt(target.x, target.y);
+    }
+
+    /** Confirms a touch cast that waited for the cast animation to finish. */
+    private updateTouchAutoCast(): void {
+        if (!this.touchAutoCastPending) {
+            return;
+        }
+        if (!this.player || !this.player.hasPendingSpell()) {
+            this.touchAutoCastPending = false;
+            return;
+        }
+        if (this.player.isCastReady()) {
+            this.touchAutoCastPending = false;
+            const target = this.pickTouchCastTargetPixel();
+            this.player.onLeftClickAt(target.x, target.y);
+        }
+    }
+
+    /**
+     * Chooses a spell target in world pixels for touch casting: the nearest living monster, or
+     * a cell a few steps ahead of the player along their facing direction.
+     */
+    private pickTouchCastTargetPixel(): { x: number; y: number } {
+        const player = this.player!;
+        const playerWorldX = player.getWorldX();
+        const playerWorldY = player.getWorldY();
+        let nearest: Monster | undefined;
+        let nearestDistance = Infinity;
+        for (const monster of this.monsters) {
+            if (monster.getIsDead()) {
+                continue;
+            }
+            const distance = getDistance(playerWorldX, playerWorldY, monster.getWorldX(), monster.getWorldY());
+            if (distance <= TOUCH_CAST_TARGET_RANGE && distance < nearestDistance) {
+                nearestDistance = distance;
+                nearest = monster;
+            }
+        }
+        if (nearest) {
+            return {
+                x: nearest.getAnimatedPixelX(),
+                y: nearest.getAnimatedPixelY() - nearest.getHeight() / 2,
+            };
+        }
+        const map = this.getCurrentMap();
+        const [offsetX, offsetY] = getDirectionOffset(player.getFacingDirection());
+        const targetWorldX = Math.max(0, Math.min(map.sizeX - 1, playerWorldX + offsetX * TOUCH_CAST_FALLBACK_AHEAD_CELLS));
+        const targetWorldY = Math.max(0, Math.min(map.sizeY - 1, playerWorldY + offsetY * TOUCH_CAST_FALLBACK_AHEAD_CELLS));
+        return {
+            x: convertWorldPosToPixelPos(targetWorldX) + 16,
+            y: convertWorldPosToPixelPos(targetWorldY) + 16,
+        };
     }
 
     private setupPlayerEventListeners(): void {
@@ -1458,27 +1555,25 @@ export class GameWorld extends Scene {
             return;
         }
 
+        // Map the stick vector straight to one of the 8 directions so the character walks in a
+        // clean diagonal/straight line regardless of animation offsets, then aim well past the
+        // next cell so a held stick keeps walking without pausing at a fixed destination.
+        const direction = getDirectionFromScreenSector(dx * 1000, dy * 1000, 0, 0);
+        if (direction === Direction.None) {
+            return;
+        }
+        const [offsetX, offsetY] = getDirectionOffset(direction);
         const map = this.getCurrentMap();
-        const lookAheadCells = 4;
+        const lookAheadCells = 12;
         const playerWorldX = this.player.getWorldX();
         const playerWorldY = this.player.getWorldY();
-        const commandedDestX = Math.max(0, Math.min(map.sizeX - 1, Math.round(playerWorldX + dx * lookAheadCells)));
-        const commandedDestY = Math.max(0, Math.min(map.sizeY - 1, Math.round(playerWorldY + dy * lookAheadCells)));
+        const commandedDestX = Math.max(0, Math.min(map.sizeX - 1, playerWorldX + offsetX * lookAheadCells));
+        const commandedDestY = Math.max(0, Math.min(map.sizeY - 1, playerWorldY + offsetY * lookAheadCells));
         if (commandedDestX === playerWorldX && commandedDestY === playerWorldY) {
             return;
         }
 
-        const worldPixelX = convertWorldPosToPixelPos(commandedDestX) + 16;
-        const worldPixelY = convertWorldPosToPixelPos(commandedDestY) + 16;
-        this.player.setDestination(
-            commandedDestX,
-            commandedDestY,
-            true,
-            this.player.getAnimatedPixelX(),
-            this.player.getAnimatedPixelY(),
-            worldPixelX,
-            worldPixelY
-        );
+        this.player.setDestination(commandedDestX, commandedDestY, false);
         inputManager.recordMovementCommand();
         if (!this.touchMoveLogged) {
             this.touchMoveLogged = true;
@@ -1548,6 +1643,7 @@ export class GameWorld extends Scene {
         this.autoCombatPathTargetId = undefined;
         this.autoCombatPathRecomputeAt = 0;
         this.autoCombatSkippedIds.clear();
+        this.autoCombatRetreatLoggedAt = 0;
         setAttackMode(true);
         console.log('[AutoCombat] ON');
     }
@@ -1616,10 +1712,32 @@ export class GameWorld extends Scene {
             return;
         }
         if (this.player.isCasting() || this.player.isCastReady() || this.player.hasPendingSpell() ||
-            this.castManager?.getPendingEffectKey() || this.player.isInDamageState()) {
+            this.castManager?.getPendingEffectKey()) {
             return;
         }
         this.nextAutoCombatThink = now + AUTO_COMBAT_THINK_INTERVAL_MS;
+
+        // Swarm control: with two or more monsters in melee reach (or one when HP is low) their
+        // interrupt hits would lock the player in hit-stun forever. Back off a few cells so they
+        // string out, then resume hunting when only one is left on us. Likewise, if an adjacent
+        // monster already landed a hit (player in hit-stun), step out of its reach so the next
+        // attack starts on our terms instead of trading hit-stun.
+        const closeThreats = this.getAutoCombatThreats(2);
+        const adjacentThreats = closeThreats.filter((monster) => getDistance(
+            this.player!.getWorldX(), this.player!.getWorldY(), monster.getWorldX(), monster.getWorldY()
+        ) <= 1);
+        const hpRatio = this.player.getHp() / Math.max(1, this.player.getMaxHp());
+        const beingHit = this.player.isInDamageState();
+        if (closeThreats.length >= 2 || (closeThreats.length >= 1 && hpRatio <= 0.35) ||
+            (beingHit && adjacentThreats.length >= 1)) {
+            const retreatFrom = closeThreats.length > 0 ? closeThreats : adjacentThreats;
+            if (this.retreatFromAutoCombatThreats(retreatFrom)) {
+                return;
+            }
+        }
+        if (this.player.isInDamageState()) {
+            return;
+        }
 
         const playerWorldX = this.player.getWorldX();
         const playerWorldY = this.player.getWorldY();
@@ -1641,6 +1759,18 @@ export class GameWorld extends Scene {
             if (distance <= AUTO_COMBAT_MAX_CHASE_DISTANCE && distance < nearestDistance) {
                 nearestDistance = distance;
                 target = monster;
+            }
+        }
+        // Hysteresis: keep chasing the current target unless another monster is clearly closer
+        // (prevents flip-flopping between two similarly distant monsters and restarting the path).
+        if (target && this.autoCombatTargetId !== undefined && target.getMonsterId() !== this.autoCombatTargetId) {
+            const current = this.monsters.find((monster) => monster.getMonsterId() === this.autoCombatTargetId);
+            if (current && !current.getIsDead() && !this.autoCombatSkippedIds.has(current.getMonsterId())) {
+                const currentDistance = getDistance(playerWorldX, playerWorldY, current.getWorldX(), current.getWorldY());
+                if (currentDistance <= AUTO_COMBAT_MAX_CHASE_DISTANCE && currentDistance <= nearestDistance + 2) {
+                    target = current;
+                    nearestDistance = currentDistance;
+                }
             }
         }
         if (!target) {
@@ -1704,6 +1834,110 @@ export class GameWorld extends Scene {
         } else {
             this.player.setDestination(target.getWorldX(), target.getWorldY(), false);
         }
+    }
+
+    /** Living monsters within `radius` cells (Chebyshev) of the player, nearest first. */
+    private getAutoCombatThreats(radius: number): Monster[] {
+        if (!this.player) {
+            return [];
+        }
+        const playerWorldX = this.player.getWorldX();
+        const playerWorldY = this.player.getWorldY();
+        const threats: Array<{ monster: Monster; distance: number }> = [];
+        for (const monster of this.monsters) {
+            if (monster.getIsDead()) {
+                continue;
+            }
+            const distance = getDistance(playerWorldX, playerWorldY, monster.getWorldX(), monster.getWorldY());
+            if (distance <= radius) {
+                threats.push({ monster, distance });
+            }
+        }
+        threats.sort((a, b) => a.distance - b.distance);
+        return threats.map((entry) => entry.monster);
+    }
+
+    /**
+     * Steps the player away from the monsters crowding them (auto battle). Returns true when a
+     * retreat destination was set or the player is already running from the swarm.
+     */
+    private retreatFromAutoCombatThreats(threats: Monster[]): boolean {
+        if (!this.player || threats.length === 0) {
+            return false;
+        }
+        if (this.player.isAttacking() || this.player.isInBowStance() || this.player.isCasting() ||
+            this.player.isCastReady() || this.player.hasPendingSpell()) {
+            return false;
+        }
+        this.player.clearAttackTarget();
+        this.autoCombatPath = [];
+        this.autoCombatTargetId = undefined;
+        const destination = this.findAutoRetreatDestination(threats);
+        if (!destination) {
+            return false;
+        }
+        if (destination.x === this.player.getWorldX() && destination.y === this.player.getWorldY()) {
+            return false;
+        }
+        this.player.setDestination(destination.x, destination.y, false);
+        if (!this.autoCombatRetreatLoggedAt || this.time.now - this.autoCombatRetreatLoggedAt > 1500) {
+            this.autoCombatRetreatLoggedAt = this.time.now;
+            console.log(`[AutoCombat] Retreating from ${threats.length} nearby monster(s) -> (${destination.x}, ${destination.y})`);
+        }
+        return true;
+    }
+
+    /** Picks the best reachable cell a few steps away from the crowding monsters. */
+    private findAutoRetreatDestination(threats: Monster[]): { x: number; y: number } | undefined {
+        const player = this.player;
+        if (!player) {
+            return undefined;
+        }
+        const playerWorldX = player.getWorldX();
+        const playerWorldY = player.getWorldY();
+        // Away vector = sum of unit vectors pointing from each threat to the player.
+        let awayX = 0;
+        let awayY = 0;
+        for (const threat of threats) {
+            const dx = playerWorldX - threat.getWorldX();
+            const dy = playerWorldY - threat.getWorldY();
+            const length = Math.hypot(dx, dy) || 1;
+            awayX += dx / length;
+            awayY += dy / length;
+        }
+        if (awayX === 0 && awayY === 0) {
+            awayY = 1; // exactly surrounded: default to south
+        }
+        const map = this.getCurrentMap();
+        const directions = [
+            Direction.North, Direction.NorthEast, Direction.East, Direction.SouthEast,
+            Direction.South, Direction.SouthWest, Direction.West, Direction.NorthWest,
+        ];
+        const ranked = directions
+            .map((direction) => {
+                const [ox, oy] = getDirectionOffset(direction);
+                const length = Math.hypot(ox, oy);
+                return { ox, oy, score: (ox * awayX + oy * awayY) / length };
+            })
+            .sort((a, b) => b.score - a.score);
+        for (const { ox, oy } of ranked) {
+            for (const distance of [6, 5, 4, 3, 2]) {
+                const targetX = playerWorldX + ox * distance;
+                const targetY = playerWorldY + oy * distance;
+                if (targetX < 0 || targetY < 0 || targetX >= map.sizeX || targetY >= map.sizeY) {
+                    continue;
+                }
+                const tile = map.getTile(targetX, targetY);
+                if (!tile || !tile.isMoveAllowed || tile.isTeleport) {
+                    continue;
+                }
+                const path = this.findGridPath(playerWorldX, playerWorldY, targetX, targetY, 2000);
+                if (path && path.length > 0) {
+                    return path[path.length - 1];
+                }
+            }
+        }
+        return undefined;
     }
 
     /**
